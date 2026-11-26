@@ -16,6 +16,7 @@ docker-compose.override.yml
 docker-compose.*.local.yml
 backend/data/credentials.json
 *.exe
+*.apk
 
 # SQLite 本地数据库文件 (用户本地自建自用，禁止上传)
 *.db

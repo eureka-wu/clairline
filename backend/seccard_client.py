@@ -106,6 +106,7 @@ class SecCardClient:
         """
         根据指定用户的专属 profile 载入会员凭证与畅飞卡模板 (多用户完全隔离)
         """
+        self.user_profile = prof or {}
         if not prof or not isinstance(prof, dict):
             self.headers = {}
             self.template = {}
@@ -277,8 +278,8 @@ class SecCardClient:
             self.template = params
             print(f"[{datetime.now().strftime('%H:%M:%S')}] 🔑 成功装载最新登录凭据 (来自 {self.saz_path.name})")
 
-    def call_api(self, method: str, params: dict, retry_on_auth_err: bool = True):
-        # 调用前热重载检查
+    def call_api_raw(self, method: str, params: dict, retry_on_auth_err: bool = True) -> dict:
+        """底层原始 RPC 调用，返回完整 payload dict (包含 ErrorCode, ErrorMsg, Result)"""
         self.check_and_reload()
         if not self.headers:
             raise RuntimeError("长龙会员未登录：请点击右上角【手机验证码登录】完成绑定！")
@@ -301,7 +302,7 @@ class SecCardClient:
                         if ref_res.get("ok"):
                             print("[*] 遇到 403 响应，已成功通过 refreshToken 自动换票并重试请求！")
                             self.check_and_reload(force=True)
-                            return self.call_api(method, params, retry_on_auth_err=False)
+                            return self.call_api_raw(method, params, retry_on_auth_err=False)
                     except Exception as ex:
                         print(f"[!] 自动续期异常: {ex}")
                 raise RuntimeError("长龙接口 403 Forbidden：登录 Session 已失效，请点击右上角使用手机验证码重新登录")
@@ -324,13 +325,17 @@ class SecCardClient:
                     if ref_res.get("ok"):
                         print(f"[*] 捕捉到 100001，已成功通过 refreshToken 自动续期并重试请求！")
                         self.check_and_reload(force=True)
-                        return self.call_api(method, params, retry_on_auth_err=False)
+                        return self.call_api_raw(method, params, retry_on_auth_err=False)
                 except Exception as ex:
                     print(f"[!] 自动续期异常: {ex}")
             raise RuntimeError("长龙会员登录凭据已过期 (100001)，请点击右上角【手机验证码登录】重新登录！")
 
+        return payload
+
+    def call_api(self, method: str, params: dict, retry_on_auth_err: bool = True):
+        payload = self.call_api_raw(method, params, retry_on_auth_err=retry_on_auth_err)
         if payload.get("ErrorCode") != 0:
-            raise RuntimeError(f"长龙接口错误 ({payload.get('ErrorCode')}): {payload.get('message')}")
+            raise RuntimeError(f"长龙接口错误 ({payload.get('ErrorCode')}): {payload.get('message') or payload.get('ErrorMsg')}")
         res_str = payload.get("Result", "{}")
         return json.loads(res_str) if isinstance(res_str, str) else res_str
 
@@ -372,65 +377,93 @@ class SecCardClient:
             except Exception:
                 return 0
 
+        def decode_official_field(val, fp_val: int = 0) -> str:
+            """还原长龙接口混淆字段 (flightNum / cabinName)"""
+            if not val:
+                return ""
+            s = str(val).strip()
+            if "&" not in s and not s.isdigit():
+                return s
+            try:
+                fp_int = int(fp_val or 0)
+                parts = s.split("&")
+                decoded = "".join(chr((int(x) - 7 - fp_int) // (2 + i)) for i, x in enumerate(parts))
+                if decoded and all(32 <= ord(ch) <= 126 for ch in decoded):
+                    return decoded
+            except Exception:
+                pass
+            return s
+
         flight_items = []
         for fi in res.get("flightInfos", []):
             dep = fi["departureTime"][11:16]
             arr = fi["arriveTime"][11:16]
+            fp = fi.get("floatPrice", 0)
             is_via = bool(fi.get("stopOver"))
+            via_info = fi.get("stopOverInfo") or {}
+            via_city = via_info.get("cityName", "") if isinstance(via_info, dict) else ""
             aircraft_official = fi.get("aircraftType", "A320")
+            adult_tax = float(fi.get("adultTaxRMBTotal") or 50.0)
             dep_min = parse_minutes(dep)
 
-            # 智能反查真实航班号 (GJxxxx)
-            f_no = None
-            matched_aircraft = aircraft_official
-            matched_stopover = "经停" if is_via else "直飞"
+            # 0. 优先直接从官方响应解码真实航班号 (杜绝换季微调导致拼凑假航班号如 GJ0655)
+            f_no = decode_official_field(fi.get("flightNum"), fp)
+            if f_no and not f_no.startswith("GJ") and f_no.isdigit():
+                f_no = None
 
-            # 1. 第一级：起降时刻完全一致精确匹配
+            matched_aircraft = aircraft_official
+            matched_stopover = (f"经停{via_city}" if via_city else "经停") if is_via else "直飞"
+
+            # 匹配本地航线库补充机型/经停展示细节 (若官方已解码出航班号则只补展示信息)
             for r in route_rows:
-                if r["dep_time"] == dep and r["arr_time"][:5] == arr:
-                    f_no = r["flight_no"]
-                    matched_aircraft = r.get("aircraft") or aircraft_official
-                    matched_stopover = r.get("stopover") or matched_stopover
+                if (f_no and r["flight_no"] == f_no) or (r["dep_time"] == dep and r["arr_time"][:5] == arr):
+                    if not f_no:
+                        f_no = r["flight_no"]
+                    matched_aircraft = aircraft_official or r.get("aircraft") or "A320"
+                    if is_via and not via_city and r.get("stopover"):
+                        matched_stopover = r["stopover"]
                     break
 
-            # 2. 第二级：同一航线起飞时间完全一致精确匹配
             if not f_no:
                 for r in route_rows:
                     if r["dep_time"] == dep:
                         f_no = r["flight_no"]
-                        matched_aircraft = r.get("aircraft") or aircraft_official
-                        matched_stopover = r.get("stopover") or matched_stopover
                         break
 
-            # 3. 第三级：起飞时间允许 ±45 分钟微调（换季时段微调）模糊匹配
             if not f_no:
                 best_r = None
                 min_diff = 9999
                 for r in route_rows:
                     diff = abs(dep_min - parse_minutes(r["dep_time"]))
-                    if diff <= 45 and diff < min_diff:
+                    if diff <= 90 and diff < min_diff:
                         min_diff = diff
                         best_r = r
                 if best_r:
                     f_no = best_r["flight_no"]
-                    matched_aircraft = best_r.get("aircraft") or aircraft_official
-                    matched_stopover = best_r.get("stopover") or matched_stopover
 
-            # 4. 万一真有未收录的未知临时加班机，显示长龙规范代码
             if not f_no:
                 f_no = f"GJ{dep.replace(':', '')}"
 
             for c in fi.get("cabinInfos") or []:
+                real_cabin = decode_official_field(c.get("cabinName"), fp) or c.get("cabinCode") or "M"
+                price_base = c.get("priceBase") or ""
+                cabin_prod_codes = c.get("cabinProductCode") or []
                 flight_items.append({
                     "flightNo": f_no,
                     "depTime": dep,
                     "arrTime": arr,
+                    "departureTimeISO": fi.get("departureTime", ""),
+                    "arriveTimeISO": fi.get("arriveTime", ""),
                     "aircraft": matched_aircraft,
                     "stopover": matched_stopover,
                     "redeemPrice": c.get("ticketPrice", 0),
+                    "adultTax": adult_tax,
+                    "totalPayAmount": round(float(c.get("ticketPrice") or 0) + adult_tax, 2),
                     "secCardLeft": c.get("secCardBaseLeftCount", 0),
                     "normalLeft": c.get("leftCount", 0),
-                    "cabinCode": c.get("cabinCode", "M")
+                    "cabinCode": real_cabin,
+                    "priceBase": price_base,
+                    "cabinProductCode": cabin_prod_codes[0] if cabin_prod_codes else price_base
                 })
         return flight_items
 
@@ -482,6 +515,445 @@ class SecCardClient:
                 elif "遵义" in c: c = "遵义"
                 cities.add(c)
         return sorted(cities)
+
+    def create_sec_card_order(self, flight: dict, passenger: dict | None = None) -> dict:
+        """
+        长龙航空 · 畅飞卡锁单占座 (生成未支付订单，锁定物理机位约 30 分钟，不代扣款)
+        严格依照长龙官方小程序 OrderCreate/createTicketOrderBySecCard 协议规范构造入参
+        """
+        self.check_and_reload()
+
+        import db
+        prof = getattr(self, "user_profile", None) or db.get_any_active_user_profile() or db.get_user_profile('default') or {}
+
+        # 1. 畅飞卡资产凭据解析
+        scg_tid = str(self.template.get("secCardGrantTid") or prof.get("sec_card_grant_tid") or "").strip()
+        if not scg_tid:
+            return {
+                "ok": False,
+                "code": -1,
+                "errorMsg": "当前账号未绑定有效的畅飞卡 (缺少 secCardGrantTid)，请重新登录授权"
+            }
+
+        channel = int(self.template.get("SaleChannel") or 76)
+        if channel not in (76, 8):
+            channel = 76
+
+        # 2. 从官方接口获取畅飞卡类型 (secCardType) 与绑定乘机人真实档案 (secCardPassengerList)
+        sec_card_type = 1
+        official_psg = None
+        try:
+            detail_res = self.call_api_raw("detailSecCardGrant", {
+                "secCardGrantDto": {"tid": scg_tid},
+                "SaleChannel": channel,
+                "saleChannel": channel,
+                "language": "zh-cn"
+            })
+            if detail_res.get("ErrorCode") == 0:
+                d_obj = detail_res.get("Result", {})
+                if isinstance(d_obj, str):
+                    d_obj = json.loads(d_obj)
+                dto = (d_obj or {}).get("secCardGrantDto") or {}
+                if dto.get("cardType") is not None:
+                    sec_card_type = int(dto["cardType"])
+        except Exception as e:
+            print(f"[!] 查询 detailSecCardGrant 提示: {e}")
+
+        try:
+            psg_res = self.call_api_raw("secCardPassengerList", {
+                "secCardGrantDto": {"tid": scg_tid},
+                "SaleChannel": channel,
+                "saleChannel": channel,
+                "language": "zh-cn"
+            })
+            if psg_res.get("ErrorCode") == 0:
+                p_obj = psg_res.get("Result", {})
+                if isinstance(p_obj, str):
+                    p_obj = json.loads(p_obj)
+                p_list = (p_obj or {}).get("secCardPassengerList") or []
+                if p_list:
+                    official_psg = p_list[0]
+        except Exception as e:
+            print(f"[!] 查询 secCardPassengerList 提示: {e}")
+
+        # 组装乘机人信息 (优先官方卡绑定乘机人，确保姓名/证件/生日格式 100% 匹配)
+        if passenger and isinstance(passenger, dict) and (passenger.get("certNumber") or passenger.get("foid")):
+            psg_name = passenger.get("name") or passenger.get("passengerName") or "会员本人"
+            cert_no = passenger.get("certNumber") or passenger.get("foid") or ""
+            mobile = passenger.get("mobile") or prof.get("mobile") or prof.get("user_id") or ""
+            foid_type = int(passenger.get("foidType") or 1)
+            from_country = passenger.get("fromCountryCode") or "CHN"
+            issue_country = passenger.get("issueCountryCode") or ""
+            expire_date = passenger.get("expireDate") or "1900-01-01T00:00:00"
+            birthday_iso = ""
+            sex_type = 1
+        elif official_psg:
+            psg_name = official_psg.get("flierName") or official_psg.get("lastName") or prof.get("user_name") or "会员本人"
+            cert_no = official_psg.get("credentialNumber") or prof.get("cert_number") or ""
+            mobile = official_psg.get("mobile") or prof.get("mobile") or prof.get("user_id") or ""
+            foid_type = int(official_psg.get("credentialType") or 1)
+            from_country = official_psg.get("fromCountry") or "CHN"
+            issue_country = official_psg.get("issueCountry") or ""
+            expire_date = official_psg.get("expireDate") or "1900-01-01T00:00:00"
+            birthday_iso = official_psg.get("birthday") or ""
+            sex_type = int(official_psg.get("sexType") or 1)
+        else:
+            psg_name = prof.get("user_name") or "会员本人"
+            cert_no = prof.get("cert_number") or self.template.get("certNumber") or ""
+            mobile = prof.get("mobile") or prof.get("user_id") or self.template.get("mobile") or ""
+            foid_type = 1
+            from_country = "CHN"
+            issue_country = ""
+            expire_date = "1900-01-01T00:00:00"
+            birthday_iso = ""
+            sex_type = 1
+
+        if not birthday_iso and len(cert_no) == 18:
+            try:
+                birthday_iso = f"{cert_no[6:10]}-{cert_no[10:12]}-{cert_no[12:14]}T00:00:00"
+                sex_type = 1 if int(cert_no[16]) % 2 == 1 else 2
+            except Exception:
+                birthday_iso = "1990-01-01T00:00:00"
+        elif birthday_iso and "T" not in birthday_iso:
+            birthday_iso = f"{birthday_iso[:10]}T00:00:00"
+        elif not birthday_iso:
+            birthday_iso = "1990-01-01T00:00:00"
+
+        # 3. 航段与实时票价/税费精准对齐
+        from_city = flight.get("from_city") or flight.get("from") or ""
+        to_city = flight.get("to_city") or flight.get("to") or ""
+        dep_code = flight.get("departureAirportCode") or flight.get("departureAirport") or CITY_IATA.get(from_city, from_city)
+        arr_code = flight.get("arriveAirportCode") or flight.get("arriveAirport") or CITY_IATA.get(to_city, to_city)
+        flight_num = (flight.get("flightNum") or flight.get("flight_no") or flight.get("flightNo") or "").strip()
+
+        raw_dep_time = (flight.get("departureTimeISO") or flight.get("departureTime") or "").strip()
+        dep_hm = (flight.get("dep_time") or flight.get("depTime") or (raw_dep_time[11:16] if len(raw_dep_time) >= 16 else "")).strip()
+        arr_hm = (flight.get("arr_time") or flight.get("arrTime") or "").strip()
+        flight_date = (flight.get("flightDate") or flight.get("flight_date") or raw_dep_time[:10]).strip()
+
+        # 实时调用一次 secCardSearchFlights 核准真实航班号、跨天到达时间、舱位与精确应付总额 (ticketPrice + adultTaxRMBTotal)
+        dep_time_iso = ""
+        arr_time_iso = flight.get("arriveTimeISO") or ""
+        cabin_name = flight.get("cabinName") or flight.get("cabinCode") or "M"
+        child_cabin_name = cabin_name
+        child_base_flag = 2
+        total_amount = None
+
+        if flight_date and dep_code and arr_code:
+            try:
+                q_params = dict(self.template)
+                q_params.update({
+                    "departureAirportCode": dep_code,
+                    "arriveAirportCode": arr_code,
+                    "departureTime": f"{flight_date}T00:00:00",
+                    "secCardGrantTid": scg_tid,
+                    "SaleChannel": channel,
+                    "saleChannel": channel,
+                    "language": "zh-cn"
+                })
+                live_res = self.call_api("secCardSearchFlights", q_params)
+                for fi in (live_res or {}).get("flightInfos") or []:
+                    fp = int(fi.get("floatPrice") or 0)
+                    raw_fn = str(fi.get("flightNum") or "")
+                    real_fn = "".join(chr((int(x) - 7 - fp) // (2 + i)) for i, x in enumerate(raw_fn.split("&"))) if "&" in raw_fn else raw_fn
+                    fi_dep_hm = (fi.get("departureTime") or "")[11:16]
+
+                    # 匹配航班号或起飞时刻 (兼容旧缓存里误存的 GJ0655 等假航班号自动纠正为真实航班号!)
+                    if (flight_num and real_fn == flight_num) or (dep_hm and fi_dep_hm == dep_hm):
+                        flight_num = real_fn
+                        dep_time_iso = fi.get("departureTime") or ""
+                        arr_time_iso = fi.get("arriveTime") or ""
+                        adult_tax = float(fi.get("adultTaxRMBTotal") or 0.0)
+                        cabins = fi.get("cabinInfos") or []
+                        # 优先挑选有畅飞卡余位的舱位
+                        chosen_c = next((c for c in cabins if (c.get("secCardBaseLeftCount") or 0) > 0), cabins[0] if cabins else None)
+                        if chosen_c:
+                            raw_cn = str(chosen_c.get("cabinName") or "")
+                            cabin_name = "".join(chr((int(x) - 7 - fp) // (2 + i)) for i, x in enumerate(raw_cn.split("&"))) if ("&" in raw_cn or raw_cn.isdigit()) else (raw_cn or "M")
+                            child_info = chosen_c.get("childCabinInfo") or {}
+                            raw_ccn = str(child_info.get("cabinName") or "")
+                            if raw_ccn:
+                                child_cabin_name = "".join(chr((int(x) - 7 - fp) // (2 + i)) for i, x in enumerate(raw_ccn.split("&"))) if ("&" in raw_ccn or raw_ccn.isdigit()) else raw_ccn
+                            else:
+                                child_cabin_name = cabin_name
+                            child_base_flag = int(child_info.get("baseCabinFlag") or 2)
+                            tkt_price = float(chosen_c.get("ticketPrice") or 0.0)
+                            total_amount = round(tkt_price + adult_tax, 2)
+                        break
+            except Exception as e:
+                print(f"[!] 提单前实时核准航班信息提示: {e}")
+
+        # 兜底格式化起降 ISO 时间与金额
+        if not dep_time_iso:
+            if raw_dep_time:
+                t_clean = raw_dep_time.replace(" ", "T")
+                dep_time_iso = t_clean if len(t_clean) == 19 else (f"{t_clean}:00" if len(t_clean) == 16 else f"{flight_date}T{dep_hm or '08:00'}:00")
+            else:
+                dep_time_iso = f"{flight_date}T{dep_hm or '08:00'}:00"
+
+        if not arr_time_iso:
+            from datetime import timedelta
+            arr_date = flight_date
+            if dep_hm and arr_hm and arr_hm[:5] < dep_hm[:5]:
+                try:
+                    arr_date = (datetime.strptime(flight_date, "%Y-%m-%d") + timedelta(days=1)).strftime("%Y-%m-%d")
+                except Exception:
+                    pass
+            arr_time_iso = f"{arr_date}T{(arr_hm[:5] if arr_hm else '10:00')}:00"
+
+        if total_amount is None:
+            tkt_p = float(flight.get("ticketPrice") or flight.get("redeemPrice") or 266.0)
+            tax_p = float(flight.get("adultTax") or 190.0)
+            total_amount = round(tkt_p + tax_p, 2)
+
+        # 若金额是整数浮点数 (如 456.0)，转为 int 或保留数值均可，对齐小程序原生的数值样式
+        amt_param = int(total_amount) if float(total_amount).is_integer() else total_amount
+
+        order_params = {
+            "reservePassengers": [
+                {
+                    "birthday": birthday_iso,
+                    "passengerName": psg_name,
+                    "lastName": psg_name,
+                    "firstName": "",
+                    "foidType": foid_type,
+                    "foid": cert_no,
+                    "mobile": mobile,
+                    "email": "",
+                    "travellerType": 1,
+                    "fromCountryCode": from_country,
+                    "issueCountryCode": issue_country,
+                    "expireDate": expire_date,
+                    "sexType": sex_type,
+                    "disabilityId": ""
+                }
+            ],
+            "reserveFlights": [
+                {
+                    "departureAirportCode": dep_code,
+                    "arriveAirportCode": arr_code,
+                    "arriveTime": arr_time_iso,
+                    "departureAirport": dep_code,
+                    "arriveAirport": arr_code,
+                    "cabinName": cabin_name,
+                    "childCabinName": child_cabin_name,
+                    "departureTime": dep_time_iso,
+                    "flightNum": flight_num,
+                    "priceProductFareCode": flight.get("priceProductFareCode", ""),
+                    "productFareCodeChild": flight.get("productFareCodeChild", ""),
+                    "childBaseCabinFlag": child_base_flag
+                }
+            ],
+            "contacts": {
+                "mobile": mobile,
+                "name": psg_name,
+                "eMail": ""
+            },
+            "tripType": 1,
+            "orderAddress": {},
+            "Invoice": None,
+            "IsPostageInvoice": False,
+            "couponInfos": [],
+            "disabilityIDType": 1,
+            "totalAmount": amt_param,
+            "ifNonCompany": False,
+            "secCardGrantTid": scg_tid,
+            "electronicItineraryInvoice": None,
+            "ifIntlRoundTrip": False,
+            "ifIntegralRedeemOrder": False,
+            "secCardType": sec_card_type,
+            "deductibleIntegral": 0,
+            "deductibleAmount": 0,
+            "SaleChannel": channel,
+            "saleChannel": channel,
+            "language": "zh-cn",
+            "HotelMarkPara": [],
+            "createTicketMealOrderPara": [],
+            "dragonpassInfos": [],
+            "prepaidLuggageInfos": [],
+            "insuranceCode": ""
+        }
+
+        print(f"[*] 正在向长龙提交畅飞卡锁单占座请求: {dep_code} ➔ {arr_code} {flight_num} ({cabin_name}舱) {dep_time_iso} 乘机人: {psg_name} 卡券TID: {scg_tid} 应付总额: ¥{total_amount}...")
+        raw_res = self.call_api_raw("OrderCreate/createTicketOrderBySecCard", order_params)
+        err_code = raw_res.get("ErrorCode", -1)
+        err_msg = raw_res.get("ErrorMsg") or raw_res.get("message") or ""
+
+        if err_code == 0:
+            res_obj = raw_res.get("Result", {})
+            if isinstance(res_obj, str):
+                try:
+                    res_obj = json.loads(res_obj)
+                except Exception:
+                    pass
+
+            inner = res_obj.get("result", {}) if isinstance(res_obj, dict) else {}
+            order_id = str(inner.get("orderId") or res_obj.get("orderId") or "")
+            real_amount = float(inner.get("amount") or total_amount)
+            print(f"🎉 锁单占座成功！订单号: {order_id}，待付总额: ¥{real_amount}")
+            return {
+                "ok": True,
+                "code": 0,
+                "orderId": order_id,
+                "flightNum": flight_num,
+                "fromCity": from_city or IATA_CITY.get(dep_code, dep_code),
+                "toCity": to_city or IATA_CITY.get(arr_code, arr_code),
+                "departureTime": dep_time_iso.replace("T", " "),
+                "passengerName": psg_name,
+                "totalAmount": real_amount,
+                "expireMinutes": 30,
+                "message": "占座成功！机位已锁定，请在30分钟内完成扫码支付"
+            }
+        elif err_code == 100048:
+            return {
+                "ok": False,
+                "code": 100048,
+                "errorMsg": "您存在未支付订单，请前往订单列表支付或取消后再订票"
+            }
+        else:
+            print(f"⚠️ 长龙接口返回锁单失败: {raw_res}")
+            return {
+                "ok": False,
+                "code": err_code,
+                "errorMsg": f"锁单失败 ({err_code}): {err_msg}"
+            }
+
+    def cancel_sec_card_order(self, order_id: str) -> dict:
+        """取消未支付的占座订单，立即释放机位与畅飞卡额度"""
+        self.check_and_reload()
+        channel = int(self.template.get("SaleChannel") or 76)
+        raw_res = self.call_api_raw("OrderService_OrderCancelHandler", {
+            "OrderId": str(order_id),
+            "SaleChannel": channel,
+            "saleChannel": channel,
+            "language": "zh-cn"
+        })
+        if raw_res.get("ErrorCode") == 0:
+            return {"ok": True, "orderId": str(order_id), "message": "订单已成功取消，机位已释放"}
+        return {
+            "ok": False,
+            "code": raw_res.get("ErrorCode", -1),
+            "errorMsg": raw_res.get("message") or raw_res.get("ErrorMsg") or "取消订单失败"
+        }
+
+    def get_order_pay_info(self, order_id: str) -> dict:
+        """
+        获取订单支付信息与实时原生付款二维码 (优先获取微信原生扫码付 WeiXinQRMall 与支付宝收银台)
+        """
+        order_id_str = str(order_id)
+        channel = int(self.template.get("SaleChannel") or 76)
+        left_amount = None
+        remain_seconds = 1800
+
+        # 1. 查询订单详情获取精确应付金额与官方剩余支付倒计时
+        try:
+            detail_raw = self.call_api_raw("getMyAnonymOrderDetail", {
+                "OrderId": order_id_str,
+                "SaleChannel": channel,
+                "saleChannel": channel,
+                "language": "zh-cn"
+            })
+            if detail_raw.get("ErrorCode") == 0:
+                d_res = detail_raw.get("Result", {})
+                if isinstance(d_res, str):
+                    d_res = json.loads(d_res)
+                d_inner = (d_res or {}).get("result") or {}
+                if d_inner.get("leftPayAmount") is not None:
+                    left_amount = float(d_inner["leftPayAmount"])
+                elif d_inner.get("totalAmount") is not None:
+                    left_amount = float(d_inner["totalAmount"])
+                if d_inner.get("second"):
+                    sec_val = int(float(d_inner["second"]) / 1000)
+                    if sec_val > 0:
+                        remain_seconds = sec_val
+        except Exception as e:
+            print(f"[!] 查询订单详情 getMyAnonymOrderDetail 提示: {e}")
+
+        # 2. 获取微信原生扫码支付链接 (WeiXinQRMall -> weixin://wxpay/bizpayurl?pr=...)
+        wechat_native_url = ""
+        for pay_type in (11, 1):
+            try:
+                wx_res = self.call_api_raw("OrderService_GetPayUrlHandler", {
+                    "OrderId": order_id_str,
+                    "PayPlatCode": "WeiXinQRMall",
+                    "PayUrlType": pay_type,
+                    "SaleChannel": channel,
+                    "saleChannel": channel,
+                    "language": "zh-cn"
+                })
+                if wx_res.get("ErrorCode") == 0:
+                    w_data = wx_res.get("Result", {})
+                    if isinstance(w_data, str):
+                        w_data = json.loads(w_data)
+                    w_inner = (w_data or {}).get("Result") or w_data or {}
+                    p_info = w_inner.get("PayUrlInfo") or ""
+                    p_data = w_inner.get("payData") or {}
+                    cand = p_info if (isinstance(p_info, str) and p_info.startswith(("weixin://", "http"))) else (p_data.get("code_url") or p_data.get("payUrl") or "")
+                    if cand:
+                        wechat_native_url = cand
+                        break
+            except Exception as e:
+                print(f"[!] 获取微信原生扫码链接提示: {e}")
+
+        wechat_h5_url = f"https://weixin.loongair.cn/#/payorder?orderId={order_id_str}"
+        wechat_final_url = wechat_native_url or wechat_h5_url
+        wechat_qr = generate_qr_data_url(wechat_final_url)
+
+        # 3. 尝试获取支付宝 H5 / 扫码收银台链接
+        alipay_url = ""
+        alipay_qr = ""
+        for ali_ch in (82, 7, channel):
+            try:
+                res = self.call_api_raw("OrderService_GetPayUrlHandler", {
+                    "PayUrlType": 1,
+                    "OrderId": order_id_str,
+                    "PayPlatCode": "AliPayUnifyWap",
+                    "SaleChannel": ali_ch,
+                    "saleChannel": ali_ch,
+                    "language": "zh-cn"
+                })
+                if res.get("ErrorCode") == 0:
+                    pay_data = res.get("Result", {})
+                    if isinstance(pay_data, str):
+                        pay_data = json.loads(pay_data)
+                    inner = (pay_data or {}).get("Result") or pay_data or {}
+                    pay_info = inner.get("PayUrlInfo") or ""
+                    if isinstance(pay_info, str) and pay_info.startswith("http"):
+                        alipay_url = pay_info
+                        alipay_qr = generate_qr_data_url(alipay_url)
+                        break
+            except Exception:
+                pass
+
+        return {
+            "orderId": order_id_str,
+            "totalAmount": left_amount if left_amount is not None else 456.0,
+            "remainSeconds": remain_seconds,
+            "isWechatNative": bool(wechat_native_url),
+            "wechat_url": wechat_final_url,
+            "wechat_qr": wechat_qr,
+            "alipay_url": alipay_url,
+            "alipay_qr": alipay_qr
+        }
+
+
+def generate_qr_data_url(text: str) -> str:
+    """将文本/URL生成为前端可直接展示的 base64 PNG 图片 Data URL"""
+    if not text:
+        return ""
+    try:
+        import qrcode, io, base64
+        qr = qrcode.QRCode(version=1, box_size=6, border=2)
+        qr.add_data(text)
+        qr.make(fit=True)
+        img = qr.make_image(fill_color="black", back_color="white")
+        buf = io.BytesIO()
+        img.save(buf, format="PNG")
+        b64 = base64.b64encode(buf.getvalue()).decode("utf-8")
+        return f"data:image/png;base64,{b64}"
+    except Exception as e:
+        print(f"[!] 生成二维码失败: {e}")
+        return ""
 
 
 def create_user_client(user_profile: dict | None) -> SecCardClient | None:

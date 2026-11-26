@@ -46,17 +46,17 @@
             </div>
             
             <div class="config-bar-right">
-              <label class="toggle-control-label">
+              <label class="toggle-control-label" title="开启后，软件后台每隔指定时间自动巡检一次，一旦放票自动锁单">
                 <input 
                   type="checkbox" 
                   :checked="switches.hot_enabled" 
                   @change="onSwitchChange('hot_enabled', $event.target.checked)"
                   class="custom-chk"
                 >
-                <span>自动轮巡</span>
+                <span>后台定时轮巡</span>
               </label>
 
-              <div class="interval-input-group">
+              <div class="interval-input-group" title="后台自动轮巡的时间间隔">
                 <span>每</span>
                 <input 
                   type="number" 
@@ -132,12 +132,13 @@
             </button>
           </div>
 
-          <!-- 航线卡片列表流 (替代陈旧表格) -->
+          <!-- 航线卡片列表流 (带自动抢票锁单与扫码支付支持) -->
           <div class="route-cards-list">
             <div 
               v-for="(r, idx) in routes" 
               :key="`${r.from}-${r.to}-${idx}`"
               class="route-card-item"
+              :class="{ 'is-locked-card': r.grab_status === 'locked' }"
             >
               <span class="route-index">{{ String(idx + 1).padStart(2, '0') }}</span>
               <div class="route-cities">
@@ -145,6 +146,43 @@
                 <span class="plane-sym">➔</span>
                 <span class="city-name">{{ r.to }}</span>
               </div>
+
+              <!-- 抢票锁单配置控制块 -->
+              <div class="route-grab-options">
+                <el-date-picker
+                  v-model="r.target_date"
+                  type="date"
+                  placeholder="出行日期 (可选未来)"
+                  format="YYYY-MM-DD"
+                  value-format="YYYY-MM-DD"
+                  size="small"
+                  :clearable="true"
+                  class="patrol-el-date-picker"
+                  title="指定抢票出行日期 (如2026-12-31，支持任意未来日期；留空则抢最近首个放票日)"
+                />
+                <button 
+                  type="button" 
+                  class="btn-grab-switch"
+                  :class="{ active: r.auto_grab === 1, locked: r.grab_status === 'locked' }"
+                  @click="toggleGrab(r)"
+                  :title="r.auto_grab === 1 ? '点击关闭自动锁单' : '点击开启巡检自动抢票锁单'"
+                >
+                  <span v-if="r.grab_status === 'locked'">🎉 已锁定</span>
+                  <span v-else-if="r.auto_grab === 1">⚡ 抢票中</span>
+                  <span v-else>抢票未启</span>
+                </button>
+              </div>
+
+              <!-- 锁单成功动作区：直接扫码支付 -->
+              <div v-if="r.grab_status === 'locked'" class="route-locked-actions">
+                <button type="button" class="btn-pay-now" @click="openPayQr(r)">
+                  📱 扫码付款
+                </button>
+                <button type="button" class="btn-reset-grab" @click="resetGrab(r)" title="释放订单或重置抢票">
+                  重置
+                </button>
+              </div>
+
               <input 
                 type="text" 
                 v-model="r.name" 
@@ -234,15 +272,16 @@
       <!-- 模态框底部操作栏 (精简纯净，双Tab对称统一) -->
       <div class="modal-footer">
         <div class="footer-actions-group">
-          <!-- Tab 1 重点监控立即巡检 -->
+          <!-- Tab 1 重点监控立即执行 -->
           <button 
             v-if="activeTab === 'hot'"
             type="button" 
             class="btn-trigger-action"
             :disabled="patrolState.running || routes.length === 0"
             @click="triggerManual('hot')"
+            title="保存当前配置并立即手动查验一次（不等定时器）"
           >
-            <span>{{ patrolState.running && patrolState.mode === 'hot' ? '监控中...' : `▶ 立即巡检 (${routes.length})` }}</span>
+            <span>{{ patrolState.running && patrolState.mode === 'hot' ? '巡检中...' : `▶ 手动执行一次 (${routes.length})` }}</span>
           </button>
 
           <!-- Tab 2 全网大普查立即触发 -->
@@ -252,6 +291,7 @@
             class="btn-trigger-action all-trigger-btn"
             :disabled="patrolState.running"
             @click="triggerManual('all')"
+            title="立即对全网397条直飞航线发起全量普查"
           >
             <span>{{ patrolState.running && patrolState.mode === 'all' ? '普查中...' : '▶ 立即全网普查 (397条)' }}</span>
           </button>
@@ -262,6 +302,14 @@
         </div>
       </div>
     </div>
+
+    <!-- 付款二维码弹窗 -->
+    <PayQrModal 
+      :visible="showPayModal"
+      :order="currentPayingOrder"
+      @close="showPayModal = false"
+      @cancelled="onOrderCancelled"
+    />
   </div>
 </template>
 
@@ -270,6 +318,7 @@ import { ref, computed, watch, onMounted } from 'vue';
 import { ICONS } from '../data/icons.js';
 import { DIRECT_MAP } from '../data/routes-network.js';
 import { CITY_METADATA } from '../data/city-meta.js';
+import PayQrModal from './PayQrModal.vue';
 import { 
   fetchPatrolHotRoutes,
   savePatrolHotRoutes,
@@ -277,7 +326,8 @@ import {
   savePatrolTimes, 
   fetchPatrolSwitches, 
   savePatrolSwitches, 
-  triggerPatrol 
+  triggerPatrol,
+  resetGrabStatus
 } from '../api/patrol.js';
 
 const props = defineProps({
@@ -360,6 +410,47 @@ watch(newFrom, (val) => {
   }
 });
 
+const showPayModal = ref(false);
+const currentPayingOrder = ref({});
+
+function toggleGrab(r) {
+  r.auto_grab = r.auto_grab === 1 ? 0 : 1;
+}
+
+function openPayQr(r) {
+  currentPayingOrder.value = {
+    orderId: r.order_id,
+    fromCity: r.from,
+    toCity: r.to,
+    flightDate: r.target_date || '待定'
+  };
+  showPayModal.value = true;
+}
+
+function onOrderCancelled(ord) {
+  const hit = routes.value.find(r => r.order_id === ord.orderId || (r.from === ord.fromCity && r.to === ord.toCity));
+  if (hit) {
+    hit.grab_status = 'idle';
+    hit.order_id = '';
+    hit.pay_url = '';
+  }
+}
+
+async function resetGrab(r) {
+  if (!confirm(`确定要重置【${r.from} ➔ ${r.to}】的抢票锁单状态吗？`)) return;
+  try {
+    await resetGrabStatus(r.from, r.to);
+    r.grab_status = 'idle';
+    r.order_id = '';
+    r.pay_url = '';
+    if (typeof window !== 'undefined' && window.$toast) {
+      window.$toast(`已重置【${r.from} ➔ ${r.to}】抢票状态`);
+    }
+  } catch (err) {
+    alert('重置异常: ' + err.message);
+  }
+}
+
 async function loadData() {
   try {
     const [hotRes, timesRes, swRes] = await Promise.all([
@@ -373,14 +464,28 @@ async function loadData() {
           return {
             from: item.from,
             to: item.to,
-            name: item.name || `${item.from} ➔ ${item.to}`
+            name: item.name || `${item.from} ➔ ${item.to}`,
+            target_date: item.target_date || '',
+            flight_num: item.flight_num || '',
+            auto_grab: Number(item.auto_grab) || 0,
+            grab_status: item.grab_status || 'idle',
+            order_id: item.order_id || '',
+            pay_url: item.pay_url || '',
+            locked_at: item.locked_at || ''
           };
         }
         if (Array.isArray(item) && item.length >= 2) {
           return {
             from: item[0],
             to: item[1],
-            name: `${item[0]} ➔ ${item[1]}`
+            name: `${item[0]} ➔ ${item[1]}`,
+            target_date: '',
+            flight_num: '',
+            auto_grab: 0,
+            grab_status: 'idle',
+            order_id: '',
+            pay_url: '',
+            locked_at: ''
           };
         }
         return null;
@@ -422,7 +527,14 @@ function addRoute() {
   routes.value.unshift({
     from: newFrom.value,
     to: newTo.value,
-    name: newRouteName.value.trim() || `${newFrom.value} ➔ ${newTo.value}`
+    name: newRouteName.value.trim() || `${newFrom.value} ➔ ${newTo.value}`,
+    target_date: '',
+    flight_num: '',
+    auto_grab: 0,
+    grab_status: 'idle',
+    order_id: '',
+    pay_url: '',
+    locked_at: ''
   });
   newRouteName.value = '';
 }
@@ -518,6 +630,30 @@ function onSwitchChange(key, checked) {
 
 async function triggerManual(mode) {
   try {
+    // 消除歧义与操作负担：执行前自动静默同步当前航线、抢票日期与开关配置至数据库
+    try {
+      const payload = routes.value.map(r => ({
+        from: r.from,
+        to: r.to,
+        name: r.name || `${r.from} ➔ ${r.to}`,
+        target_date: r.target_date || '',
+        flight_num: r.flight_num || '',
+        auto_grab: r.auto_grab ? 1 : 0,
+        grab_status: r.grab_status || 'idle',
+        order_id: r.order_id || '',
+        pay_url: r.pay_url || '',
+        locked_at: r.locked_at || ''
+      }));
+      await Promise.all([
+        savePatrolHotRoutes(payload, hotIntervalMinutes.value),
+        savePatrolTimes(patrolTimes.value),
+        savePatrolSwitches(switches.value.hot_enabled, switches.value.all_enabled)
+      ]);
+      emit('saved');
+    } catch (saveErr) {
+      console.warn('静默保存配置提示:', saveErr);
+    }
+
     const res = await triggerPatrol(mode);
     if (res && res.ok) {
       emit('triggered', mode);
@@ -554,7 +690,14 @@ async function saveAll() {
     const payload = routes.value.map(r => ({
       from: r.from,
       to: r.to,
-      name: r.name || `${r.from} ➔ ${r.to}`
+      name: r.name || `${r.from} ➔ ${r.to}`,
+      target_date: r.target_date || '',
+      flight_num: r.flight_num || '',
+      auto_grab: r.auto_grab ? 1 : 0,
+      grab_status: r.grab_status || 'idle',
+      order_id: r.order_id || '',
+      pay_url: r.pay_url || '',
+      locked_at: r.locked_at || ''
     }));
     await Promise.all([
       savePatrolHotRoutes(payload, hotIntervalMinutes.value),
@@ -864,6 +1007,113 @@ async function saveAll() {
 .route-card-item:hover {
   border-color: #cbd5e1;
   background: #f8fafc;
+}
+
+.route-card-item.is-locked-card {
+  border-color: #fda4af;
+  background: #fff1f2;
+}
+
+.route-grab-options {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.patrol-el-date-picker {
+  width: 148px !important;
+}
+
+.patrol-el-date-picker :deep(.el-input__wrapper) {
+  height: 28px !important;
+  line-height: 28px !important;
+  padding: 0 6px !important;
+  border-radius: 6px !important;
+  font-size: 0.74rem !important;
+  background-color: #ffffff !important;
+  box-shadow: 0 0 0 1px #cbd5e1 inset !important;
+  transition: all 0.2s ease;
+}
+
+.patrol-el-date-picker :deep(.el-input__wrapper:hover) {
+  box-shadow: 0 0 0 1px #94a3b8 inset !important;
+}
+
+.patrol-el-date-picker :deep(.el-input__wrapper.is-focus) {
+  box-shadow: 0 0 0 1.5px #0284c7 inset !important;
+}
+
+.patrol-el-date-picker :deep(.el-input__inner) {
+  font-size: 0.74rem !important;
+  color: #1e293b !important;
+  font-weight: 500 !important;
+}
+
+.patrol-el-date-picker :deep(.el-input__prefix) {
+  color: #64748b !important;
+  margin-right: 4px !important;
+}
+
+.btn-grab-switch {
+  height: 26px;
+  padding: 0 8px;
+  border-radius: 6px;
+  border: 1px solid #cbd5e1;
+  background: #f8fafc;
+  color: #64748b;
+  font-size: 0.72rem;
+  font-weight: 700;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: all 0.2s;
+}
+.btn-grab-switch.active {
+  background: #0284c7;
+  color: #ffffff;
+  border-color: #0284c7;
+  box-shadow: 0 2px 4px rgba(2, 132, 199, 0.2);
+}
+.btn-grab-switch.locked {
+  background: #e11d48;
+  color: #ffffff;
+  border-color: #e11d48;
+}
+
+.route-locked-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.btn-pay-now {
+  height: 26px;
+  padding: 0 10px;
+  border-radius: 6px;
+  border: none;
+  background: #e11d48;
+  color: #ffffff;
+  font-size: 0.74rem;
+  font-weight: 800;
+  cursor: pointer;
+  white-space: nowrap;
+  animation: pulse 1.8s infinite;
+}
+.btn-pay-now:hover {
+  background: #be123c;
+}
+
+.btn-reset-grab {
+  height: 26px;
+  padding: 0 6px;
+  border-radius: 6px;
+  border: 1px solid #fca5a5;
+  background: #ffffff;
+  color: #e11d48;
+  font-size: 0.72rem;
+  cursor: pointer;
+}
+.btn-reset-grab:hover {
+  background: #fee2e2;
 }
 
 .route-index {

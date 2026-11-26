@@ -40,7 +40,12 @@ export async function fetchAuthStatus() {
     }
   });
   if (!res.ok) throw new Error(`HTTP ${res.status}`);
-  return await res.json();
+  const data = await res.json();
+  // 桌面单机端智能免密保活：若本地暂无 token 但数据库已登录，自动同步写回 localStorage
+  if (data.is_logged_in && data.token && (!getStoredToken() || getStoredToken() !== data.token)) {
+    setStoredToken(data.token);
+  }
+  return data;
 }
 
 export async function sendSmsCode(mobile, checkParam) {

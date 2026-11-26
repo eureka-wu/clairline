@@ -1014,6 +1014,22 @@ body.is-map-fullscreen .map-explorer-wrapper {
     color: #b91c1c;
   }
 
+  .btn-popover-lock {
+    font-size: 0.72rem;
+    font-weight: 700;
+    padding: 3px 8px;
+    border-radius: 4px;
+    border: none;
+    background: #0284c7;
+    color: #ffffff;
+    cursor: pointer;
+    transition: background 0.2s;
+    white-space: nowrap;
+  }
+  .btn-popover-lock:hover {
+    background: #0369a1;
+  }
+
   .popover-footer {
     padding: 4px 10px 6px;
     display: flex;

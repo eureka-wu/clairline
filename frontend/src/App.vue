@@ -93,6 +93,14 @@
       @refresh="handlePopoverRefresh"
       @popover-enter="handlePopoverEnter"
       @popover-leave="handlePopoverLeave"
+      @order-locked="handleGlobalOrderLocked"
+    />
+
+    <!-- 锁单支付二维码模态框 (全局扫码付) -->
+    <PayQrModal 
+      :visible="showGlobalPayModal"
+      :order="globalPayingOrder"
+      @close="showGlobalPayModal = false"
     />
 
     <!-- 航线详情与接驳规划抽屉 -->
@@ -213,6 +221,7 @@ import UpdateModal from './components/UpdateModal.vue';
 import FlightMap from './components/FlightMap.vue';
 import AppDialog from './components/AppDialog.vue';
 import FullPatrolProgress from './components/FullPatrolProgress.vue';
+import PayQrModal from './components/PayQrModal.vue';
 
 import { fetchAvailableRoutes, queryLiveFlights, refreshRouteCalendar } from './api/flights.js';
 import { fetchPatrolHotRoutes, fetchPatrolStatus, triggerPatrol } from './api/patrol.js';
@@ -345,6 +354,16 @@ function handleDialogClose() {
     appDialog.value.onCancel();
   }
   appDialog.value.visible = false;
+}
+
+// 锁单扫码支付模态框状态
+const showGlobalPayModal = ref(false);
+const globalPayingOrder = ref({});
+
+function handleGlobalOrderLocked(order) {
+  globalPayingOrder.value = order;
+  showGlobalPayModal.value = true;
+  showToast('机位已成功锁定，请扫码支付机建费！');
 }
 
 // 挂载到全局 window，供 AuthModal / PatrolModal 随时调起原生质感弹窗与确认框

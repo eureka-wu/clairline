@@ -352,6 +352,13 @@ def init_db():
                 route_name TEXT NOT NULL DEFAULT '',
                 sort_order INTEGER NOT NULL DEFAULT 0,
                 user_id TEXT NOT NULL DEFAULT 'default',
+                target_date TEXT NOT NULL DEFAULT '',
+                flight_num TEXT NOT NULL DEFAULT '',
+                auto_grab INTEGER NOT NULL DEFAULT 0,
+                grab_status TEXT NOT NULL DEFAULT 'idle',
+                order_id TEXT NOT NULL DEFAULT '',
+                pay_url TEXT NOT NULL DEFAULT '',
+                locked_at TEXT NOT NULL DEFAULT '',
                 updated_at TEXT NOT NULL
             )
         """)
@@ -363,8 +370,42 @@ def init_db():
                 conn.execute("ALTER TABLE patrol_routes ADD COLUMN route_name TEXT NOT NULL DEFAULT ''")
             if "user_id" not in cols:
                 conn.execute("ALTER TABLE patrol_routes ADD COLUMN user_id TEXT NOT NULL DEFAULT 'default'")
+            if "target_date" not in cols:
+                conn.execute("ALTER TABLE patrol_routes ADD COLUMN target_date TEXT NOT NULL DEFAULT ''")
+            if "flight_num" not in cols:
+                conn.execute("ALTER TABLE patrol_routes ADD COLUMN flight_num TEXT NOT NULL DEFAULT ''")
+            if "auto_grab" not in cols:
+                conn.execute("ALTER TABLE patrol_routes ADD COLUMN auto_grab INTEGER NOT NULL DEFAULT 0")
+            if "grab_status" not in cols:
+                conn.execute("ALTER TABLE patrol_routes ADD COLUMN grab_status TEXT NOT NULL DEFAULT 'idle'")
+            if "order_id" not in cols:
+                conn.execute("ALTER TABLE patrol_routes ADD COLUMN order_id TEXT NOT NULL DEFAULT ''")
+            if "pay_url" not in cols:
+                conn.execute("ALTER TABLE patrol_routes ADD COLUMN pay_url TEXT NOT NULL DEFAULT ''")
+            if "locked_at" not in cols:
+                conn.execute("ALTER TABLE patrol_routes ADD COLUMN locked_at TEXT NOT NULL DEFAULT ''")
         except Exception:
             pass
+
+        # 2.0 订单记录表 (order_records: 本地锁单与支付订单流水)
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS order_records (
+                order_id TEXT PRIMARY KEY,
+                user_id TEXT NOT NULL DEFAULT 'default',
+                from_city TEXT NOT NULL,
+                to_city TEXT NOT NULL,
+                flight_date TEXT NOT NULL,
+                flight_num TEXT NOT NULL,
+                cabin_name TEXT NOT NULL DEFAULT 'E',
+                passenger_name TEXT NOT NULL DEFAULT '',
+                amount REAL NOT NULL DEFAULT 50.0,
+                status TEXT NOT NULL DEFAULT 'LOCKED_WAIT_PAY',
+                pay_url TEXT NOT NULL DEFAULT '',
+                wechat_url TEXT NOT NULL DEFAULT '',
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL
+            )
+        """)
 
         # 2.1 用户 Session 会话凭证表 (多用户平台隔离支持)
         conn.execute("""
@@ -1096,31 +1137,43 @@ def get_all_unique_patrol_routes() -> list[tuple[str, str]]:
         conn.close()
 
 def get_patrol_routes_detailed(user_id: str = "default") -> list[dict]:
-    """从数据库读取指定用户的重点巡检航线详细列表 (包含配置名称与序号，不设上限)"""
+    """从数据库读取指定用户的重点巡检航线详细列表 (包含配置名称、目标抢票日期、自动抢票锁单状态等)"""
     conn = get_connection()
     try:
         cur = conn.cursor()
         cur.execute("PRAGMA table_info(patrol_routes)")
         cols = [c[1] for c in cur.fetchall()]
-        has_name = "route_name" in cols
         has_user = "user_id" in cols
         
         where_clause = "WHERE user_id = ?" if has_user else ""
         params = (user_id,) if has_user else ()
         
-        if has_name:
-            cur.execute(f"SELECT from_city, to_city, route_name FROM patrol_routes {where_clause} ORDER BY sort_order ASC, id ASC", params)
-            rows = cur.fetchall()
-            return [{"from": r[0], "to": r[1], "name": r[2] if r[2] else f"{r[0]} ➔ {r[1]}"} for r in rows]
-        else:
-            cur.execute(f"SELECT from_city, to_city FROM patrol_routes {where_clause} ORDER BY sort_order ASC, id ASC", params)
-            rows = cur.fetchall()
-            return [{"from": r[0], "to": r[1], "name": f"{r[0]} ➔ {r[1]}"} for r in rows]
+        cur.execute(f"""
+            SELECT from_city, to_city, route_name, target_date, flight_num, auto_grab, grab_status, order_id, pay_url, locked_at
+            FROM patrol_routes {where_clause} 
+            ORDER BY sort_order ASC, id ASC
+        """, params)
+        rows = cur.fetchall()
+        result = []
+        for r in rows:
+            result.append({
+                "from": r[0],
+                "to": r[1],
+                "name": r[2] if r[2] else f"{r[0]} ➔ {r[1]}",
+                "target_date": r[3] or "",
+                "flight_num": r[4] or "",
+                "auto_grab": int(r[5] or 0),
+                "grab_status": r[6] or "idle",
+                "order_id": r[7] or "",
+                "pay_url": r[8] or "",
+                "locked_at": r[9] or ""
+            })
+        return result
     finally:
         conn.close()
 
 def set_patrol_routes(routes: list, user_id: str = "default") -> int:
-    """更新指定用户的巡检航线列表 (不设上限，支持存储自定义航线配置名称)"""
+    """更新指定用户的巡检航线列表 (保存航线、目标日期、自动锁单开关等设置)"""
     cleaned = []
     seen = set()
     for item in routes:
@@ -1128,27 +1181,127 @@ def set_patrol_routes(routes: list, user_id: str = "default") -> int:
             frm = str(item.get("from", "")).strip()
             to = str(item.get("to", "")).strip()
             name = str(item.get("name", "")).strip()
+            target_date = str(item.get("target_date", "")).strip()
+            flight_num = str(item.get("flight_num", "")).strip()
+            auto_grab = int(item.get("auto_grab") or 0)
+            grab_status = str(item.get("grab_status") or "idle").strip()
+            order_id = str(item.get("order_id", "")).strip()
+            pay_url = str(item.get("pay_url", "")).strip()
+            locked_at = str(item.get("locked_at", "")).strip()
             if frm and to and (frm, to) not in seen:
                 seen.add((frm, to))
-                cleaned.append((frm, to, name))
+                cleaned.append((frm, to, name, target_date, flight_num, auto_grab, grab_status, order_id, pay_url, locked_at))
         elif isinstance(item, (list, tuple)) and len(item) >= 2:
             frm, to = str(item[0]).strip(), str(item[1]).strip()
             name = str(item[2]).strip() if len(item) > 2 else ""
             if frm and to and (frm, to) not in seen:
                 seen.add((frm, to))
-                cleaned.append((frm, to, name))
+                cleaned.append((frm, to, name, "", "", 0, "idle", "", "", ""))
 
     conn = get_connection()
     now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
     try:
         with conn:
             conn.execute("DELETE FROM patrol_routes WHERE user_id = ?", (user_id,))
-            for idx, (frm, to, name) in enumerate(cleaned):
+            for idx, r in enumerate(cleaned):
                 conn.execute(
-                    "INSERT INTO patrol_routes (from_city, to_city, route_name, sort_order, user_id, updated_at) VALUES (?, ?, ?, ?, ?, ?)",
-                    (frm, to, name, idx + 1, user_id, now_str)
+                    """INSERT INTO patrol_routes 
+                    (from_city, to_city, route_name, sort_order, user_id, target_date, flight_num, auto_grab, grab_status, order_id, pay_url, locked_at, updated_at) 
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                    (r[0], r[1], r[2], idx + 1, user_id, r[3], r[4], r[5], r[6], r[7], r[8], r[9], now_str)
                 )
         return len(cleaned)
+    finally:
+        conn.close()
+
+def update_patrol_route_grab_status(from_city: str, to_city: str, grab_status: str, 
+                                    order_id: str = "", pay_url: str = "", locked_at: str = "", 
+                                    user_id: str = "default"):
+    """更新某条重点巡检航线的抢票锁单状态与订单号"""
+    conn = get_connection()
+    now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    try:
+        with conn:
+            conn.execute("""
+                UPDATE patrol_routes 
+                SET grab_status = ?, order_id = ?, pay_url = ?, locked_at = ?, updated_at = ?
+                WHERE from_city = ? AND to_city = ? AND (user_id = ? OR user_id = 'default')
+            """, (grab_status, order_id, pay_url, locked_at or now_str, now_str, from_city, to_city, user_id))
+    finally:
+        conn.close()
+
+def get_active_auto_grab_routes(user_id: str | None = None) -> list[dict]:
+    """获取所有已开启自动抢票 (auto_grab=1) 且尚未抢中锁定的航线"""
+    conn = get_connection()
+    try:
+        cur = conn.cursor()
+        if user_id:
+            cur.execute("""
+                SELECT from_city, to_city, route_name, target_date, flight_num, auto_grab, grab_status, order_id, pay_url, user_id
+                FROM patrol_routes 
+                WHERE auto_grab = 1 AND grab_status != 'locked' AND user_id = ?
+            """, (user_id,))
+        else:
+            cur.execute("""
+                SELECT from_city, to_city, route_name, target_date, flight_num, auto_grab, grab_status, order_id, pay_url, user_id
+                FROM patrol_routes 
+                WHERE auto_grab = 1 AND grab_status != 'locked'
+            """)
+        rows = cur.fetchall()
+        return [{
+            "from": r[0], "to": r[1], "name": r[2], "target_date": r[3], "flight_num": r[4],
+            "auto_grab": r[5], "grab_status": r[6], "order_id": r[7], "pay_url": r[8], "user_id": r[9]
+        } for r in rows]
+    finally:
+        conn.close()
+
+def save_order_record(order: dict):
+    """保存或更新锁单流水"""
+    conn = get_connection()
+    now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    try:
+        with conn:
+            conn.execute("""
+                INSERT OR REPLACE INTO order_records 
+                (order_id, user_id, from_city, to_city, flight_date, flight_num, cabin_name, passenger_name, amount, status, pay_url, wechat_url, created_at, updated_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """, (
+                order.get("order_id") or order.get("orderId"),
+                order.get("user_id", "default"),
+                order.get("from_city") or order.get("fromCity", ""),
+                order.get("to_city") or order.get("toCity", ""),
+                order.get("flight_date") or order.get("flightDate", ""),
+                order.get("flight_num") or order.get("flightNum", ""),
+                order.get("cabin_name", "E"),
+                order.get("passenger_name") or order.get("passengerName", ""),
+                float(order.get("amount") or order.get("totalAmount") or 50.0),
+                order.get("status", "LOCKED_WAIT_PAY"),
+                order.get("pay_url", ""),
+                order.get("wechat_url", ""),
+                order.get("created_at") or now_str,
+                now_str
+            ))
+    finally:
+        conn.close()
+
+def get_recent_orders(limit: int = 20, user_id: str = "default") -> list[dict]:
+    """读取指定用户的最近锁单列表"""
+    conn = get_connection()
+    try:
+        cur = conn.cursor()
+        cur.execute("""
+            SELECT order_id, user_id, from_city, to_city, flight_date, flight_num, cabin_name, passenger_name, amount, status, pay_url, wechat_url, created_at
+            FROM order_records
+            WHERE user_id = ? OR user_id = 'default'
+            ORDER BY created_at DESC
+            LIMIT ?
+        """, (user_id, limit))
+        rows = cur.fetchall()
+        return [{
+            "orderId": r[0], "userId": r[1], "fromCity": r[2], "toCity": r[3],
+            "flightDate": r[4], "flightNum": r[5], "cabinName": r[6], "passengerName": r[7],
+            "amount": r[8], "status": r[9], "payUrl": r[10], "wechatUrl": r[11], "createdAt": r[12]
+        } for r in rows]
     finally:
         conn.close()
 
@@ -1422,6 +1575,19 @@ def delete_user_session(token: str) -> bool:
         with conn:
             conn.execute("DELETE FROM user_sessions WHERE token = ?", (token,))
         return True
+    finally:
+        conn.close()
+
+def get_latest_active_session() -> dict | None:
+    """获取数据库中最新活跃的一条有效 Session 记录 (供桌面端单机免密自动登录)"""
+    conn = get_connection()
+    try:
+        cur = conn.cursor()
+        cur.execute("SELECT token, user_id, last_active FROM user_sessions ORDER BY last_active DESC LIMIT 1")
+        row = cur.fetchone()
+        if row:
+            return {"token": row[0], "user_id": row[1], "last_active": row[2]}
+        return None
     finally:
         conn.close()
 

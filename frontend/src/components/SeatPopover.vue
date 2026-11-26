@@ -84,6 +84,16 @@
               >
                 {{ f.secCardLeft > 0 ? `余 ${f.secCardLeft} 张` : '已兑完' }}
               </span>
+              <button
+                v-if="f.secCardLeft > 0"
+                type="button"
+                class="btn-popover-lock"
+                :disabled="lockingFlight === f.flightNo"
+                @click.stop="lockSeat(f)"
+                title="立即锁定此航班畅飞卡机位（15分钟保留）"
+              >
+                {{ lockingFlight === f.flightNo ? '占座中...' : '占座' }}
+              </button>
             </div>
           </div>
         </template>
@@ -107,6 +117,7 @@
 
 <script setup>
 import { ref, computed, watch, nextTick, onMounted, onUnmounted } from 'vue';
+import { createManualOrder } from '../api/patrol.js';
 
 const props = defineProps({
   visible: Boolean,
@@ -119,7 +130,49 @@ const props = defineProps({
   timeFormatted: String
 });
 
-const emit = defineEmits(['close', 'refresh', 'popover-enter', 'popover-leave']);
+const emit = defineEmits(['close', 'refresh', 'popover-enter', 'popover-leave', 'order-locked']);
+const lockingFlight = ref('');
+
+async function lockSeat(f) {
+  lockingFlight.value = f.flightNo;
+  try {
+    const payload = {
+      from_city: props.fromCity,
+      to_city: props.toCity,
+      flightDate: props.flightDate,
+      flightNum: f.flightNo,
+      dep_time: f.depTime,
+      arr_time: f.arrTime,
+      departureTime: `${props.flightDate} ${f.depTime}:00`,
+      departureTimeISO: f.departureTimeISO || '',
+      arriveTimeISO: f.arriveTimeISO || '',
+      cabinName: f.cabinCode || 'M',
+      ticketPrice: f.redeemPrice || 266.0,
+      adultTax: f.adultTax || 190.0,
+      priceBase: f.priceBase || ''
+    };
+    const res = await createManualOrder(payload);
+    if (res.ok) {
+      emit('order-locked', {
+        orderId: res.orderId,
+        fromCity: res.fromCity || props.fromCity,
+        toCity: res.toCity || props.toCity,
+        flightNum: res.flightNum || f.flightNo,
+        departureTime: res.departureTime,
+        passengerName: res.passengerName,
+        amount: res.totalAmount,
+        payInfo: res.payInfo
+      });
+      emit('close');
+    } else {
+      alert('占座提示: ' + (res.errorMsg || res.error || '未能锁定机位'));
+    }
+  } catch (err) {
+    alert('占座异常: ' + err.message);
+  } finally {
+    lockingFlight.value = '';
+  }
+}
 
 const popoverRef = ref(null);
 const top = ref(0);

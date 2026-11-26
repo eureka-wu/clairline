@@ -27,6 +27,11 @@ if getattr(sys, "frozen", False):
 else:
     EXE_DIR = Path(__file__).resolve().parent
 
+# 配置 WebView2 本地持久化缓存目录，确保 LocalStorage 与 Cookie 跨会话永久保持
+WEBVIEW_CACHE_DIR = EXE_DIR / "backend" / "data" / "webview_cache"
+WEBVIEW_CACHE_DIR.mkdir(parents=True, exist_ok=True)
+os.environ["WEBVIEW2_USER_DATA_FOLDER"] = str(WEBVIEW_CACHE_DIR)
+
 LOG_DIR = EXE_DIR / "logs"
 LOG_DIR.mkdir(parents=True, exist_ok=True)
 LOG_PATH = LOG_DIR / "clairline_boot.log"

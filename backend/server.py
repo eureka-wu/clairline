@@ -76,21 +76,38 @@ def extract_request_token(handler) -> str:
     return ""
 
 def get_current_user_from_request(handler) -> tuple[dict | None, str]:
-    """根据请求上下文获取当前登录用户 profile 以及对应 token"""
+    """根据请求上下文获取当前登录用户 profile 以及对应 token (支持桌面单机端智能免密保活)"""
     token = extract_request_token(handler)
     if token:
         user = db.get_user_by_session_token(token)
         if user:
             return user, token
+
+    # 桌面单机端极速保活：若客户端未带 Token (如重启、端口切换或缓存重置)，自动回退至本地 SQLite 数据库中最新已登录会员！
+    try:
+        latest_session = db.get_latest_active_session()
+        if latest_session:
+            user = db.get_user_profile(latest_session["user_id"])
+            if user and (user.get("token") or user.get("cookie")):
+                return user, latest_session["token"]
+                
+        active_user = db.get_any_active_user_profile()
+        if active_user and (active_user.get("token") or active_user.get("cookie")):
+            session_token = db.create_user_session(active_user.get("user_id", "default"))
+            return active_user, session_token
+    except Exception:
+        pass
+
     return None, token
 
-def get_auth_status(user: dict | None = None) -> dict:
+def get_auth_status(user: dict | None = None, session_token: str = "") -> dict:
     """获取当前请求用户的会员认证与畅飞卡登录态 (多用户隔离)"""
     if not user:
         return {
             "ok": True,
             "is_logged_in": False,
             "is_expired": False,
+            "token": "",
             "user_name": "未登录",
             "mobile": "",
             "raw_mobile": "",
@@ -142,6 +159,7 @@ def get_auth_status(user: dict | None = None) -> dict:
         "ok": True,
         "is_logged_in": is_logged_in,
         "is_expired": is_expired,
+        "token": session_token or "",
         "user_id": user_id,
         "user_name": prof.get("user_name", "长龙会员"),
         "mobile": masked_mobile,
@@ -586,6 +604,25 @@ class AppHandler(http.server.SimpleHTTPRequestHandler):
             self.send_json({"ok": True, "state": auto_patrol.PATROL_STATE})
             return
 
+        elif path == "/api/order/pay-info":
+            user, _ = get_current_user_from_request(self)
+            qs = urllib.parse.parse_qs(parsed.query)
+            order_id = qs.get("orderId", [""])[0]
+            if not order_id:
+                self.send_json({"ok": False, "error": "缺少 orderId 参数"}, 400)
+                return
+            user_client = create_user_client(user) or client
+            pay_info = user_client.get_order_pay_info(order_id)
+            self.send_json({"ok": True, "payInfo": pay_info})
+            return
+
+        elif path == "/api/order/list":
+            user, _ = get_current_user_from_request(self)
+            user_id = user.get("user_id") if user else "default"
+            orders = db.get_recent_orders(limit=30, user_id=user_id)
+            self.send_json({"ok": True, "orders": orders, "count": len(orders)})
+            return
+
         elif path == "/api/available-routes":
             # 用户核心需求：彻底由数据库动态返回大盘数据，替换前端原本读取静态 json 的方案
             dto = db.get_available_routes_dto()
@@ -613,8 +650,8 @@ class AppHandler(http.server.SimpleHTTPRequestHandler):
             return
 
         elif path == "/api/auth/status":
-            user, _ = get_current_user_from_request(self)
-            status_data = get_auth_status(user)
+            user, token = get_current_user_from_request(self)
+            status_data = get_auth_status(user, session_token=token)
             if user and user.get("token") and not status_data.get("is_expired"):
                 try:
                     start_daily_first_patrol_if_needed(user)
@@ -861,6 +898,73 @@ class AppHandler(http.server.SimpleHTTPRequestHandler):
             t.start()
             msg = "已成功启动全网全量普查 (约397条)，请查看实时进度" if mode == "all" else "已成功启动 Top 30 慢速拟人巡检 (耗时约2~3分钟)，请查看实时进度"
             self.send_json({"ok": True, "mode": mode, "message": msg})
+            return
+
+        elif path == "/api/order/create":
+            user, _ = get_current_user_from_request(self)
+            if not user or not user.get("token"):
+                self.send_json({"ok": False, "error": "未登录会员账号！请先登录长龙航空会员", "needLogin": True}, 401)
+                return
+            user_client = create_user_client(user) or client
+            flight = dict(body.get("flight") or body)
+            if not flight.get("ticketPrice") and flight.get("redeemPrice"):
+                flight["ticketPrice"] = flight["redeemPrice"]
+            passenger = body.get("passenger")
+            try:
+                order_res = user_client.create_sec_card_order(flight, passenger=passenger)
+                if order_res.get("ok"):
+                    order_id = order_res["orderId"]
+                    pay_info = user_client.get_order_pay_info(order_id)
+                    order_res["payInfo"] = pay_info
+                    now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+                    real_amt = order_res.get("totalAmount") or pay_info.get("totalAmount") or 456.0
+                    db.save_order_record({
+                        "order_id": order_id,
+                        "user_id": user.get("user_id", "default") if user else "default",
+                        "from_city": order_res.get("fromCity", ""),
+                        "to_city": order_res.get("toCity", ""),
+                        "flight_date": str(order_res.get("departureTime", ""))[:10],
+                        "flight_num": order_res.get("flightNum", ""),
+                        "passenger_name": order_res.get("passengerName", ""),
+                        "amount": real_amt,
+                        "status": "LOCKED_WAIT_PAY",
+                        "pay_url": pay_info.get("wechat_url") or pay_info.get("alipay_url", ""),
+                        "wechat_url": pay_info.get("wechat_url", "")
+                    })
+                self.send_json(order_res)
+            except Exception as e:
+                self.send_json({"ok": False, "error": str(e)}, 500)
+            return
+
+        elif path == "/api/order/cancel":
+            user, _ = get_current_user_from_request(self)
+            order_id = str(body.get("orderId") or "").strip()
+            frm = str(body.get("from") or "").strip()
+            to = str(body.get("to") or "").strip()
+            if not order_id:
+                self.send_json({"ok": False, "error": "缺少 orderId 参数"}, 400)
+                return
+            user_client = create_user_client(user) or client
+            try:
+                cancel_res = user_client.cancel_sec_card_order(order_id)
+                if cancel_res.get("ok") and frm and to:
+                    uid = user.get("user_id", "default") if user else "default"
+                    db.update_patrol_route_grab_status(frm, to, grab_status="idle", order_id="", pay_url="", user_id=uid)
+                self.send_json(cancel_res)
+            except Exception as e:
+                self.send_json({"ok": False, "error": str(e)}, 500)
+            return
+
+        elif path == "/api/order/reset-grab":
+            user, _ = get_current_user_from_request(self)
+            frm = body.get("from", "").strip()
+            to = body.get("to", "").strip()
+            user_id = user.get("user_id", "default") if user else "default"
+            if frm and to:
+                db.update_patrol_route_grab_status(frm, to, grab_status="idle", order_id="", pay_url="", user_id=user_id)
+                self.send_json({"ok": True, "message": f"已重置【{frm} ➔ {to}】的抢票状态为待命"})
+            else:
+                self.send_json({"ok": False, "error": "缺少 from / to 参数"}, 400)
             return
 
         elif path == "/api/auth/reset":

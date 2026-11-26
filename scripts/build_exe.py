@@ -66,21 +66,13 @@ def build():
         "--paths=.",
         f"--add-data={FRONTEND_DIST};frontend/dist",
         f"--add-data={ROUTES_SEED};backend/data",
-        f"--add-data={ROOT_DIR / 'backend' / 'db.py'};backend",
-        f"--add-data={ROOT_DIR / 'backend' / 'db.py'};.",
-        f"--add-data={ROOT_DIR / 'backend' / 'seccard_client.py'};backend",
-        f"--add-data={ROOT_DIR / 'backend' / 'seccard_client.py'};.",
-        f"--add-data={ROOT_DIR / 'backend' / 'loongair_client.py'};backend",
-        f"--add-data={ROOT_DIR / 'backend' / 'loongair_client.py'};.",
-        f"--add-data={ROOT_DIR / 'backend' / 'auto_patrol.py'};backend",
-        f"--add-data={ROOT_DIR / 'backend' / 'auto_patrol.py'};.",
-        f"--add-data={ROOT_DIR / 'backend' / 'scheduler.py'};backend",
-        f"--add-data={ROOT_DIR / 'backend' / 'scheduler.py'};.",
-        f"--add-data={ROOT_DIR / 'backend' / 'server.py'};backend",
-        f"--add-data={ROOT_DIR / 'backend' / 'server.py'};.",
-        f"--add-data={ROOT_DIR / 'backend' / 'mcp_server.py'};backend",
-        f"--add-data={ROOT_DIR / 'backend' / 'mcp_server.py'};.",
     ]
+
+    for fname in ["db.py", "seccard_client.py", "loongair_client.py", "auto_patrol.py", "scheduler.py", "server.py"]:
+        fpath = ROOT_DIR / "backend" / fname
+        if fpath.exists():
+            cmd.append(f"--add-data={fpath};backend")
+            cmd.append(f"--add-data={fpath};.")
 
     splash_path = ASSETS_DIR / "splash.png"
     if splash_path.exists():
@@ -88,7 +80,6 @@ def build():
 
     cmd.extend([
         "--hidden-import=server",
-        "--hidden-import=mcp_server",
         "--hidden-import=db",
         "--hidden-import=seccard_client",
         "--hidden-import=auto_patrol",
@@ -101,6 +92,8 @@ def build():
         "--hidden-import=bottle",
         "--hidden-import=requests",
         "--hidden-import=sqlite3",
+        "--hidden-import=qrcode",
+        "--hidden-import=qrcode.image.pil",
         # 极致瘦身：彻底剔除被误扫描引入的庞大无用 GUI 库与科学计算库
         "--exclude-module=PyQt5",
         "--exclude-module=PyQt6",

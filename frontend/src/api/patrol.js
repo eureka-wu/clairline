@@ -114,3 +114,57 @@ export async function fetchPatrolStatus() {
   if (!res.ok) throw new Error(`HTTP ${res.status}`);
   return await res.json();
 }
+
+export async function fetchOrderPayInfo(orderId) {
+  const res = await fetch(`/api/order/pay-info?orderId=${encodeURIComponent(orderId)}`, {
+    headers: { ...getAuthHeaders() }
+  });
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  return await res.json();
+}
+
+export async function createManualOrder(flight, passenger = null) {
+  const res = await fetch('/api/order/create', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      ...getAuthHeaders()
+    },
+    body: JSON.stringify({ flight, passenger })
+  });
+  if (!res.ok) {
+    let errDetail = `提单失败 (HTTP ${res.status})`;
+    try {
+      const data = await res.json();
+      if (data && data.error) errDetail = data.error;
+    } catch (_) {}
+    throw new Error(errDetail);
+  }
+  return await res.json();
+}
+
+export async function resetGrabStatus(fromCity, toCity) {
+  const res = await fetch('/api/order/reset-grab', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      ...getAuthHeaders()
+    },
+    body: JSON.stringify({ from: fromCity, to: toCity })
+  });
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  return await res.json();
+}
+
+export async function cancelLockedOrder(orderId, fromCity = '', toCity = '') {
+  const res = await fetch('/api/order/cancel', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      ...getAuthHeaders()
+    },
+    body: JSON.stringify({ orderId, from: fromCity, to: toCity })
+  });
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  return await res.json();
+}

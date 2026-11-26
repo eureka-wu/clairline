@@ -167,6 +167,99 @@ def scan_routes_pool(client: SecCardClient, route_list: list[tuple[str, str]], p
                     
                     # 核心功能：数据更新实时覆盖数据库对应的数据！
                     db.save_route_calendar(frm, to, cal_map)
+
+                    # ==================== 巡检具体航线自动抢票锁单逻辑 ====================
+                    if is_hot_pool:
+                        try:
+                            active_grab_routes = [
+                                r for r in db.get_active_auto_grab_routes() 
+                                if r["from"] == frm and r["to"] == to
+                            ]
+                            for gr in active_grab_routes:
+                                target_date = gr.get("target_date")
+                                target_flight_num = gr.get("flight_num")
+                                
+                                grab_date = None
+                                # 1. 优先检查官方放票日历是否已开闸放票
+                                if target_date and (cal_map.get(target_date) == 1 or cal_map.get(target_date) is True):
+                                    grab_date = target_date
+                                elif not target_date:
+                                    for d, s in sorted(cal_map.items()):
+                                        if s == 1 or s is True:
+                                            grab_date = d
+                                            break
+                                
+                                # 2. 如果指定了未来日期 (如 12-31，而长龙目前放票只到 12-22)，执行智能穿透探测查验
+                                probe_flights = None
+                                if not grab_date and target_date:
+                                    try:
+                                        probe_flights = client.search_flights(frm, to, target_date)
+                                        has_avail = any(fl.get("secCardLeft", 0) > 0 for fl in (probe_flights or []))
+                                        if has_avail:
+                                            print(f"🔥 [穿透截获] 官方日历虽未同步，但长龙底层已释放 {target_date} 余票！立即抢票锁单！")
+                                            grab_date = target_date
+                                        else:
+                                            avail_dates = [d for d, s in cal_map.items() if (s == 1 or s is True)]
+                                            max_official = max(avail_dates) if avail_dates else "近期"
+                                            print(f"👀 [抢票死守] 【{frm} ➔ {to}】锁定目标日 {target_date} (长龙官方大盘放票至 {max_official})，巡检持续严密盯盘中...")
+                                    except Exception as probe_err:
+                                        print(f"⚠️ 穿透查验目标日 {target_date} 提示: {probe_err}")
+
+                                if grab_date:
+                                    print(f"🎯 [巡检抢票] 命中放票！【{frm} ➔ {to}】于 {grab_date} 开放兑换，正在实时查询具体航班并占座...")
+                                    day_flights = probe_flights if (probe_flights and grab_date == target_date) else client.search_flights(frm, to, grab_date)
+                                    
+                                    target_flight = None
+                                    for fl in (day_flights or []):
+                                        if fl.get("secCardLeft", 0) > 0:
+                                            if not target_flight_num or target_flight_num.upper() in fl.get("flightNo", "").upper():
+                                                target_flight = fl
+                                                break
+                                    
+                                    if target_flight:
+                                        print(f"🚀 [巡检抢票] 找到目标可用航班 {target_flight.get('flightNo')} (余位: {target_flight.get('secCardLeft')})，立即执行锁单占座！")
+                                        # 组装完整的航段与价格参数
+                                        target_flight["from_city"] = frm
+                                        target_flight["to_city"] = to
+                                        target_flight["flightDate"] = grab_date
+                                        target_flight["departureTime"] = f"{grab_date} {target_flight.get('depTime')}:00"
+                                        target_flight["ticketPrice"] = target_flight.get("redeemPrice") or 266.0
+                                        
+                                        order_res = client.create_sec_card_order(target_flight)
+                                        if order_res.get("ok"):
+                                            order_id = order_res["orderId"]
+                                            pay_info = client.get_order_pay_info(order_id)
+                                            real_amt = order_res.get("totalAmount") or pay_info.get("totalAmount") or 456.0
+                                            now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+                                            
+                                            db.save_order_record({
+                                                "order_id": order_id,
+                                                "user_id": gr.get("user_id", "default"),
+                                                "from_city": frm,
+                                                "to_city": to,
+                                                "flight_date": grab_date,
+                                                "flight_num": target_flight.get("flightNo", ""),
+                                                "passenger_name": order_res.get("passengerName", ""),
+                                                "amount": real_amt,
+                                                "status": "LOCKED_WAIT_PAY",
+                                                "pay_url": pay_info.get("wechat_url") or pay_info.get("alipay_url", ""),
+                                                "wechat_url": pay_info.get("wechat_url", "")
+                                            })
+                                            
+                                            db.update_patrol_route_grab_status(
+                                                from_city=frm,
+                                                to_city=to,
+                                                grab_status="locked",
+                                                order_id=order_id,
+                                                pay_url=pay_info.get("wechat_url") or pay_info.get("alipay_url"),
+                                                locked_at=now_str,
+                                                user_id=gr.get("user_id", "default")
+                                            )
+                                            print(f"🎉🎉 [抢票成功] 已为您锁定航班 {target_flight.get('flightNo')} 机位！订单号: {order_id}，待付总额: ¥{real_amt}，请于30分钟内扫码支付！")
+                                        else:
+                                            print(f"⚠️ [巡检抢票] 提单未能锁定: {order_res.get('errorMsg')}")
+                        except Exception as grab_err:
+                            print(f"⚠️ [巡检抢票异常]: {grab_err}")
                     
                     # 统计有效有票出行日数量
                     avail_days = sum(1 for v in cal_map.values() if (v == 1 or v is True))
