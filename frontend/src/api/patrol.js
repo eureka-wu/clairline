@@ -74,17 +74,66 @@ export async function fetchPatrolSwitches() {
   return await res.json();
 }
 
-export async function savePatrolSwitches(hotEnabled, allEnabled) {
+export async function savePatrolSwitches(
+  hotEnabled,
+  allEnabled,
+  secEnabled = undefined,
+  secInterval = undefined,
+  secReleaseTime = undefined,
+  secNightPause = undefined
+) {
+  const payload = { hot_enabled: hotEnabled, all_enabled: allEnabled };
+  if (secEnabled !== undefined) payload.sec_enabled = secEnabled;
+  if (secInterval !== undefined) payload.sec_interval = secInterval;
+  if (secReleaseTime !== undefined) payload.sec_release_time = secReleaseTime;
+  if (secNightPause !== undefined) payload.sec_night_pause = secNightPause;
   const res = await fetch('/api/patrol/switches', {
     method: 'POST',
     headers: { 
       'Content-Type': 'application/json',
       ...getAuthHeaders()
     },
-    body: JSON.stringify({ hot_enabled: hotEnabled, all_enabled: allEnabled })
+    body: JSON.stringify(payload)
   });
   if (!res.ok) throw new Error(`HTTP ${res.status}`);
   return await res.json();
+}
+
+export async function fetchWebhookConfig() {
+  const res = await fetch('/api/patrol/webhook', {
+    headers: { ...getAuthHeaders() }
+  });
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  return await res.json();
+}
+
+export async function saveWebhookConfig(webhook) {
+  const res = await fetch('/api/patrol/webhook', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      ...getAuthHeaders()
+    },
+    body: JSON.stringify({ webhook })
+  });
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  return await res.json();
+}
+
+export async function testWebhookPush(webhook) {
+  const res = await fetch('/api/patrol/webhook/test', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      ...getAuthHeaders()
+    },
+    body: JSON.stringify({ webhook })
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok || !data.ok) {
+    throw new Error(data.error || `测试推送失败 (HTTP ${res.status})`);
+  }
+  return data;
 }
 
 export async function triggerPatrol(mode) {
@@ -143,14 +192,14 @@ export async function createManualOrder(flight, passenger = null) {
   return await res.json();
 }
 
-export async function resetGrabStatus(fromCity, toCity) {
+export async function resetGrabStatus(fromCity, toCity, routeId = null, targetDate = null) {
   const res = await fetch('/api/order/reset-grab', {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
       ...getAuthHeaders()
     },
-    body: JSON.stringify({ from: fromCity, to: toCity })
+    body: JSON.stringify({ from: fromCity, to: toCity, routeId, targetDate })
   });
   if (!res.ok) throw new Error(`HTTP ${res.status}`);
   return await res.json();

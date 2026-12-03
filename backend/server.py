@@ -37,6 +37,7 @@ import auto_patrol
 import threading
 import db
 import seccard_client
+import webhook_notifier
 from seccard_client import SecCardClient, CITY_IATA, IATA_CITY, create_user_client
 from scheduler import MonitorScheduler
 
@@ -203,7 +204,7 @@ def reset_user_auth(user: dict | None = None, token: str = "") -> dict:
 db.init_db()
 
 PORT = 3000
-APP_VERSION = "v2.1.3"
+APP_VERSION = "v2.1.10"
 GITHUB_REPO = "eureka-wu/clairline"
 client = SecCardClient()
 scheduler = MonitorScheduler(client)
@@ -218,7 +219,22 @@ def start_daily_first_patrol_if_needed(user_profile: dict) -> bool:
     if not user_profile or not user_profile.get("token"):
         return False
 
-    today_str = datetime.now().strftime("%Y-%m-%d")
+    # 抢票黄金通道礼让保护：若有活跃抢票航线，或当前处于每日滚动放票前20分钟~后15分钟(如北京时间09:40~10:15)，
+    # 严禁自动启动 397 条全网并发大普查，避免挤占 10:00 查票与锁单网关配额！
+    try:
+        if db.get_active_auto_grab_routes():
+            return False
+        sw = db.get_patrol_switches()
+        cur_bjt = auto_patrol.now_bjt()
+        rel_h, rel_m = auto_patrol._parse_release_hm(sw.get("sec_release_time", "10:00"))
+        cur_mins = cur_bjt.hour * 60 + cur_bjt.minute
+        rel_mins = rel_h * 60 + rel_m
+        if -20 <= (cur_mins - rel_mins) <= 15:
+            return False
+    except Exception:
+        pass
+
+    today_str = auto_patrol.now_bjt().strftime("%Y-%m-%d")
     if not db.can_claim_daily_first_patrol(today_str):
         return False
 
@@ -465,7 +481,12 @@ class AppHandler(http.server.SimpleHTTPRequestHandler):
 
             try:
                 flights = user_client.search_flights(from_code, to_code, date_str)
-                now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+                # 异步预热乘机人档案缓存，使接下来用户手动点击【锁单占座】也能 0.2s 单请求直锁！
+                threading.Thread(
+                    target=lambda: user_client.preload_card_and_passenger(force=False),
+                    daemon=True,
+                ).start()
+                now_str = auto_patrol.now_bjt().strftime("%Y-%m-%d %H:%M:%S")
                 # 核心功能：每次查验结果自动持久化落库 (公共共享)
                 try:
                     db.save_seat_query_result(frm, to, date_str, flights)
@@ -541,9 +562,11 @@ class AppHandler(http.server.SimpleHTTPRequestHandler):
                     db.save_route_calendar(frm, to, cal)
                 except Exception as ex:
                     err_msg = str(ex)
-                    if "100001" in err_msg or "403" in err_msg or "未登录" in err_msg or "未登入" in err_msg:
+                    if "100001" in err_msg or "未登录" in err_msg or "未登入" in err_msg or "凭据已过期" in err_msg:
                         mark_auth_expired()
                         self.send_json({"ok": False, "error": "长龙会员登录凭据已过期 (100001)，请重新登录", "needLogin": True}, 401)
+                    elif "频率保护" in err_msg or "403" in err_msg or "429" in err_msg:
+                        self.send_json({"ok": False, "error": "请求过快触发长龙网关临时限流保护，账号未掉线，请稍等30~60秒后再试"}, 429)
                     else:
                         self.send_json({"ok": False, "error": f"长龙接口请求异常: {err_msg}"}, 500)
                     return
@@ -601,7 +624,19 @@ class AppHandler(http.server.SimpleHTTPRequestHandler):
             return
 
         elif path == "/api/patrol/status":
-            self.send_json({"ok": True, "state": auto_patrol.PATROL_STATE})
+            self.send_json({
+                "ok": True,
+                "state": auto_patrol.PATROL_STATE,
+                "sniper": auto_patrol.SNIPER_STATE,
+            })
+            return
+
+        elif path == "/api/patrol/webhook":
+            user, _ = get_current_user_from_request(self)
+            if not user or not user.get("token"):
+                self.send_json({"ok": False, "error": "请先登录会员账号后查看 Webhook 配置！", "needLogin": True}, 401)
+                return
+            self.send_json({"ok": True, "webhook": db.get_webhook_config()})
             return
 
         elif path == "/api/order/pay-info":
@@ -816,8 +851,55 @@ class AppHandler(http.server.SimpleHTTPRequestHandler):
                 return
             hot_enabled = body.get("hot_enabled")
             all_enabled = body.get("all_enabled")
-            switches = db.set_patrol_switches(hot_enabled=hot_enabled, all_enabled=all_enabled)
+            sec_enabled = body.get("sec_enabled")
+            sec_interval = body.get("sec_interval")
+            sec_release_time = body.get("sec_release_time")
+            sec_night_pause = body.get("sec_night_pause")
+            switches = db.set_patrol_switches(
+                hot_enabled=hot_enabled,
+                all_enabled=all_enabled,
+                sec_enabled=sec_enabled,
+                sec_interval=sec_interval,
+                sec_release_time=sec_release_time,
+                sec_night_pause=sec_night_pause,
+            )
             self.send_json({"ok": True, "switches": switches})
+            return
+
+        elif path == "/api/patrol/webhook":
+            user, _ = get_current_user_from_request(self)
+            if not user or not user.get("token"):
+                self.send_json({"ok": False, "error": "请先登录会员账号后保存 Webhook 配置！", "needLogin": True}, 401)
+                return
+            w_cfg = body.get("webhook") if isinstance(body.get("webhook"), dict) else body
+            saved = db.save_webhook_config(w_cfg)
+            self.send_json({"ok": True, "webhook": saved, "message": "Webhook 通知配置已保存"})
+            return
+
+        elif path == "/api/patrol/webhook/test":
+            user, _ = get_current_user_from_request(self)
+            if not user or not user.get("token"):
+                self.send_json({"ok": False, "error": "请先登录会员账号后测试 Webhook！", "needLogin": True}, 401)
+                return
+            w_cfg = body.get("webhook") if isinstance(body.get("webhook"), dict) else body
+            merged_cfg = db.get_webhook_config()
+            if isinstance(w_cfg, dict):
+                merged_cfg.update({k: v for k, v in w_cfg.items() if v is not None})
+            now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+            test_res = webhook_notifier.dispatch_webhook(
+                merged_cfg,
+                title="🔔 [长龙畅飞助手] Webhook 连通性测试成功",
+                lines=[
+                    "**通知状态**：Webhook 通道配置验证通过",
+                    f"**当前会员**：{user.get('user_name') or '长龙会员'}",
+                    f"**测试时间**：{now_str}",
+                    "**生效场景**：当秒级监控或重点巡检核验到余票并成功占座锁单后，将第一时间向此通道推送航班与付款提醒！",
+                ],
+                event="test",
+                extra_data={"test": True, "timestamp": now_str},
+                force=True,
+            )
+            self.send_json(test_res, 200 if test_res.get("ok") else 400)
             return
 
         elif path == "/api/patrol/trigger":
@@ -860,7 +942,7 @@ class AppHandler(http.server.SimpleHTTPRequestHandler):
                 user_client.get_calendar("杭州", "深圳")
             except Exception as auth_err:
                 err_text = str(auth_err)
-                if "100001" in err_text or "403" in err_text or "未登录" in err_text or "未登入" in err_text:
+                if "100001" in err_text or "未登录" in err_text or "未登入" in err_text or "凭据已过期" in err_text:
                     mark_auth_expired()
                     self.send_json({
                         "ok": False,
@@ -868,6 +950,12 @@ class AppHandler(http.server.SimpleHTTPRequestHandler):
                         "authExpired": True,
                         "needLogin": True
                     }, 401)
+                    return
+                elif "频率保护" in err_text or "403" in err_text or "429" in err_text:
+                    self.send_json({
+                        "ok": False,
+                        "error": "触发长龙网关临时频率保护，账号登录态依然有效，请静候1分钟冷却后再试！"
+                    }, 429)
                     return
                 elif "scgtid" in err_text.lower() or not user_client.template.get("secCardGrantTid"):
                     self.send_json({
@@ -911,26 +999,37 @@ class AppHandler(http.server.SimpleHTTPRequestHandler):
                 flight["ticketPrice"] = flight["redeemPrice"]
             passenger = body.get("passenger")
             try:
-                order_res = user_client.create_sec_card_order(flight, passenger=passenger)
+                use_fast_lock = bool(flight.get("departureTimeISO") and flight.get("arriveTimeISO"))
+                order_res = user_client.create_sec_card_order(flight, passenger=passenger, fast_lock=use_fast_lock)
                 if order_res.get("ok"):
                     order_id = order_res["orderId"]
                     pay_info = user_client.get_order_pay_info(order_id)
                     order_res["payInfo"] = pay_info
                     now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
                     real_amt = order_res.get("totalAmount") or pay_info.get("totalAmount") or 456.0
-                    db.save_order_record({
+                    order_record = {
                         "order_id": order_id,
                         "user_id": user.get("user_id", "default") if user else "default",
                         "from_city": order_res.get("fromCity", ""),
                         "to_city": order_res.get("toCity", ""),
                         "flight_date": str(order_res.get("departureTime", ""))[:10],
                         "flight_num": order_res.get("flightNum", ""),
+                        "dep_time": flight.get("depTime", ""),
+                        "arr_time": flight.get("arrTime", ""),
                         "passenger_name": order_res.get("passengerName", ""),
                         "amount": real_amt,
                         "status": "LOCKED_WAIT_PAY",
                         "pay_url": pay_info.get("wechat_url") or pay_info.get("alipay_url", ""),
-                        "wechat_url": pay_info.get("wechat_url", "")
-                    })
+                        "wechat_url": pay_info.get("wechat_url", ""),
+                        "locked_at": now_str,
+                        "source": "手动点击占座",
+                    }
+                    db.save_order_record(order_record)
+                    threading.Thread(
+                        target=webhook_notifier.notify_seat_locked,
+                        args=(order_record,),
+                        daemon=True,
+                    ).start()
                 self.send_json(order_res)
             except Exception as e:
                 self.send_json({"ok": False, "error": str(e)}, 500)
@@ -959,9 +1058,15 @@ class AppHandler(http.server.SimpleHTTPRequestHandler):
             user, _ = get_current_user_from_request(self)
             frm = body.get("from", "").strip()
             to = body.get("to", "").strip()
+            route_id = body.get("routeId")
+            target_date = body.get("targetDate")
             user_id = user.get("user_id", "default") if user else "default"
             if frm and to:
-                db.update_patrol_route_grab_status(frm, to, grab_status="idle", order_id="", pay_url="", user_id=user_id)
+                db.update_patrol_route_grab_status(
+                    frm, to, grab_status="idle", order_id="", pay_url="",
+                    user_id=user_id, route_id=route_id, target_date=target_date,
+                    last_check_info="已重置待命",
+                )
                 self.send_json({"ok": True, "message": f"已重置【{frm} ➔ {to}】的抢票状态为待命"})
             else:
                 self.send_json({"ok": False, "error": "缺少 from / to 参数"}, 400)
@@ -1058,13 +1163,14 @@ class AppHandler(http.server.SimpleHTTPRequestHandler):
 def run():
     host = os.environ.get("CLAIRLINE_HOST", "0.0.0.0")
     port = int(os.environ.get("CLAIRLINE_PORT", PORT))
+    auto_patrol.start_background_daemons(client)
     server = http.server.ThreadingHTTPServer((host, port), AppHandler)
     display_host = "localhost" if host == "0.0.0.0" else host
     print("\n=======================================================")
-    print(f"✈️ 长龙航空畅飞卡前后端统一服务已启动！")
+    print(f"✈️ 长龙航空畅飞卡前后端统一服务已启动 ({APP_VERSION})！")
     print(f"🌐 本地 Web 访问: http://{display_host}:{port}")
     print(f"📡 实时 API 就绪: http://{display_host}:{port}/api/status")
-    print(f"🛡️ 后台自动轮询: 已彻底关闭 (仅响应用户前端点击与按需查票)")
+    print(f"⚡ 秒级航线监控与核验占座守护引擎: 已就绪 (按前端开关动态生效)")
     print("=======================================================\n")
     if sys.stdout and hasattr(sys.stdout, "flush"):
         try:

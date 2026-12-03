@@ -26,6 +26,8 @@ APP_USER_AGENT = (
 
 # 内存暂存手机号对应的短信预分配 SessionID（双保险配合前端 verifyId 回传）
 _PENDING_SESSIONS: Dict[str, str] = {}
+_AUTH_HTTP_SESSION = requests.Session()
+_AUTH_HTTP_SESSION.proxies = {"http": None, "https": None}
 
 
 def get_device_info() -> str:
@@ -113,19 +115,18 @@ def _call_api(method: str, params: dict, headers: dict, timeout: float = 6.0) ->
     body = "paras=" + urllib.parse.quote(json.dumps(payload, ensure_ascii=False))
 
     try:
-        resp = requests.post(
+        resp = _AUTH_HTTP_SESSION.post(
             LOONGAIR_GATEWAY_URL,
             headers=req_headers,
             data=body,
             timeout=timeout,
-            proxies={"http": None, "https": None}
         )
+        sess_cookie = resp.cookies.get("SESSION")
+        _AUTH_HTTP_SESSION.cookies.clear()
         if resp.status_code in (200, 201):
             data = resp.json()
-            if isinstance(data, dict):
-                sess_cookie = resp.cookies.get("SESSION")
-                if sess_cookie:
-                    data["_set_cookie_session"] = sess_cookie
+            if isinstance(data, dict) and sess_cookie:
+                data["_set_cookie_session"] = sess_cookie
             return data
     except Exception as e:
         print(f"[LoongAirClient] 请求 {method} 提示: {e}")
@@ -444,6 +445,7 @@ def keepalive_session(user_id: str = "") -> dict:
             prof["token"] = new_sess
             prof["cookie"] = f"SESSION={new_sess}"
             if isinstance(prof.get("headers"), dict):
+                prof["headers"]["Authorization"] = new_sess
                 prof["headers"]["Cookie"] = f"SESSION={new_sess}"
         db.save_user_profile(prof, user_id=effective_user_id)
         return {"ok": True, "expired": False}
@@ -508,8 +510,7 @@ def refresh_access_token(refresh_token: str = "", user_id: str = "") -> dict:
                 prof["refresh_token"] = new_rt
                 prof["updated_at"] = now_str
                 if isinstance(prof.get("headers"), dict):
-                    if channel_id != 8:
-                        prof["headers"]["Authorization"] = new_token
+                    prof["headers"]["Authorization"] = new_token
                     prof["headers"]["Cookie"] = f"SESSION={new_token}"
                 db.save_user_profile(prof, user_id=effective_user_id)
                 print(f"[+] 成功通过 refreshToken 自动续期凭证: {new_token[:10]}...")

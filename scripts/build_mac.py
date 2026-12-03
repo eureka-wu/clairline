@@ -20,7 +20,7 @@ ASSETS_DIR = ROOT_DIR / "assets"
 FRONTEND_DIST = ROOT_DIR / "frontend" / "dist"
 ROUTES_SEED = ROOT_DIR / "backend" / "data" / "routes_seed.json"
 APP_NAME = "LoongAirHelper"
-VERSION = "v2.1.3"
+VERSION = "v2.1.10"
 
 def generate_mac_icns():
     """将 app_icon.png 转换为 macOS 原生高清 .icns 图标"""
@@ -77,33 +77,26 @@ def build_mac():
         "--paths=.",
         f"--add-data={FRONTEND_DIST}{sep}frontend/dist",
         f"--add-data={ROUTES_SEED}{sep}backend/data",
-        f"--add-data={ROOT_DIR / 'backend' / 'db.py'}{sep}backend",
-        f"--add-data={ROOT_DIR / 'backend' / 'db.py'}{sep}.",
-        f"--add-data={ROOT_DIR / 'backend' / 'seccard_client.py'}{sep}backend",
-        f"--add-data={ROOT_DIR / 'backend' / 'seccard_client.py'}{sep}.",
-        f"--add-data={ROOT_DIR / 'backend' / 'loongair_client.py'}{sep}backend",
-        f"--add-data={ROOT_DIR / 'backend' / 'loongair_client.py'}{sep}.",
-        f"--add-data={ROOT_DIR / 'backend' / 'auto_patrol.py'}{sep}backend",
-        f"--add-data={ROOT_DIR / 'backend' / 'auto_patrol.py'}{sep}.",
-        f"--add-data={ROOT_DIR / 'backend' / 'scheduler.py'}{sep}backend",
-        f"--add-data={ROOT_DIR / 'backend' / 'scheduler.py'}{sep}.",
-        f"--add-data={ROOT_DIR / 'backend' / 'server.py'}{sep}backend",
-        f"--add-data={ROOT_DIR / 'backend' / 'server.py'}{sep}.",
-        f"--add-data={ROOT_DIR / 'backend' / 'mcp_server.py'}{sep}backend",
-        f"--add-data={ROOT_DIR / 'backend' / 'mcp_server.py'}{sep}.",
     ]
+
+    for fname in ["db.py", "seccard_client.py", "loongair_client.py", "auto_patrol.py", "scheduler.py", "webhook_notifier.py", "server.py"]:
+        fpath = ROOT_DIR / "backend" / fname
+        if fpath.exists():
+            cmd.append(f"--add-data={fpath}{sep}backend")
+            cmd.append(f"--add-data={fpath}{sep}.")
 
     if icon_file and icon_file.exists():
         cmd.append(f"--icon={icon_file}")
 
     cmd.extend([
         "--hidden-import=server",
-        "--hidden-import=mcp_server",
         "--hidden-import=db",
         "--hidden-import=seccard_client",
         "--hidden-import=auto_patrol",
         "--hidden-import=scheduler",
+        "--hidden-import=webhook_notifier",
         "--hidden-import=loongair_client",
+        "--hidden-import=qrcode",
         "--hidden-import=webview",
         "--hidden-import=webview.platforms.cocoa",
         "--hidden-import=bottle",

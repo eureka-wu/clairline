@@ -359,6 +359,7 @@ def init_db():
                 order_id TEXT NOT NULL DEFAULT '',
                 pay_url TEXT NOT NULL DEFAULT '',
                 locked_at TEXT NOT NULL DEFAULT '',
+                last_check_info TEXT NOT NULL DEFAULT '',
                 updated_at TEXT NOT NULL
             )
         """)
@@ -384,8 +385,46 @@ def init_db():
                 conn.execute("ALTER TABLE patrol_routes ADD COLUMN pay_url TEXT NOT NULL DEFAULT ''")
             if "locked_at" not in cols:
                 conn.execute("ALTER TABLE patrol_routes ADD COLUMN locked_at TEXT NOT NULL DEFAULT ''")
-        except Exception:
-            pass
+            if "last_check_info" not in cols:
+                conn.execute("ALTER TABLE patrol_routes ADD COLUMN last_check_info TEXT NOT NULL DEFAULT ''")
+
+            # 关键历史旧库迁移：移除早期版本遗留的全局 UNIQUE (from_city, to_city) 约束，支持多账号及同航线多日期监控不报 500
+            cur.execute("SELECT sql FROM sqlite_master WHERE type='table' AND name='patrol_routes'")
+            ddl_row = cur.fetchone()
+            ddl_sql = (ddl_row[0] if ddl_row else "") or ""
+            if "UNIQUE" in ddl_sql.upper():
+                conn.execute("""
+                    CREATE TABLE patrol_routes_v2_mig (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT,
+                        from_city TEXT NOT NULL,
+                        to_city TEXT NOT NULL,
+                        route_name TEXT NOT NULL DEFAULT '',
+                        sort_order INTEGER NOT NULL DEFAULT 0,
+                        user_id TEXT NOT NULL DEFAULT 'default',
+                        target_date TEXT NOT NULL DEFAULT '',
+                        flight_num TEXT NOT NULL DEFAULT '',
+                        auto_grab INTEGER NOT NULL DEFAULT 0,
+                        grab_status TEXT NOT NULL DEFAULT 'idle',
+                        order_id TEXT NOT NULL DEFAULT '',
+                        pay_url TEXT NOT NULL DEFAULT '',
+                        locked_at TEXT NOT NULL DEFAULT '',
+                        last_check_info TEXT NOT NULL DEFAULT '',
+                        updated_at TEXT NOT NULL
+                    )
+                """)
+                conn.execute("""
+                    INSERT INTO patrol_routes_v2_mig
+                    (id, from_city, to_city, route_name, sort_order, user_id, target_date, flight_num, auto_grab, grab_status, order_id, pay_url, locked_at, last_check_info, updated_at)
+                    SELECT id, from_city, to_city, COALESCE(route_name,''), COALESCE(sort_order,0), COALESCE(user_id,'default'),
+                           COALESCE(target_date,''), COALESCE(flight_num,''), COALESCE(auto_grab,0), COALESCE(grab_status,'idle'),
+                           COALESCE(order_id,''), COALESCE(pay_url,''), COALESCE(locked_at,''), COALESCE(last_check_info,''), updated_at
+                    FROM patrol_routes
+                """)
+                conn.execute("DROP TABLE patrol_routes")
+                conn.execute("ALTER TABLE patrol_routes_v2_mig RENAME TO patrol_routes")
+                print("✅ [DB迁移] 已自动升级旧版 patrol_routes 表结构，解除历史 UNIQUE(from_city, to_city) 冲突限制！")
+        except Exception as mig_err:
+            print(f"[!] patrol_routes 热迁移提示: {mig_err}")
 
         # 2.0 订单记录表 (order_records: 本地锁单与支付订单流水)
         conn.execute("""
@@ -580,8 +619,15 @@ def init_db():
         with conn:
             conn.execute("DELETE FROM flight_calendar WHERE flight_date < ?", (min_date,))
             conn.execute("DELETE FROM seat_queries WHERE flight_date < ?", (min_date,))
-            # 自动清理历史 user_profile 中的 default 冗余记录
+            # 自动清理历史 user_profile 中的 default 冗余记录（保留真实手机号档案以便重登后恢复个人监控列表，运行期严格按有效 token 隔离）
             conn.execute("DELETE FROM user_profile WHERE user_id = 'default'")
+            # v2.1.9 极简交互升级：彻底停用旧版冗余的分钟级慢速轮巡开关，并修复旧界面滚轮误触的 300s 间隔
+            conn.execute("UPDATE patrol_config SET config_value = '0' WHERE config_key = 'hot_patrol_enabled'")
+            cur_mig = conn.cursor()
+            cur_mig.execute("SELECT config_value FROM patrol_config WHERE config_key = 'v219_streamlined_mig'")
+            if not cur_mig.fetchone():
+                conn.execute("UPDATE patrol_config SET config_value = '1' WHERE config_key = 'sec_night_pause'")
+                conn.execute("INSERT OR REPLACE INTO patrol_config (config_key, config_value, description, updated_at) VALUES ('v219_streamlined_mig', '1', 'v2.1.9极简自动生效迁移标记', ?)", (datetime.now().strftime("%Y-%m-%d %H:%M:%S"),))
         # 自动收敛 user_sessions：每个用户只保留最新活跃的一个 session
         cur = conn.cursor()
         cur.execute("SELECT user_id FROM user_sessions GROUP BY user_id HAVING COUNT(*) > 1")
@@ -679,13 +725,22 @@ def _seed_initial_data(conn: sqlite3.Connection):
     default_configs = [
         ("hot_interval_minutes", "25", "日间热门巡检循环周期(分钟)"),
         ("hot_min_delay_seconds", "4.2", "单条航线请求最小拟人延迟(秒)"),
-        ("hot_patrol_enabled", "0", "30条核心热门航线自动轮巡总开关(1开启/0关闭)"),
+        ("hot_patrol_enabled", "0", "重点航线分钟级轮巡总开关(1开启/0关闭)"),
+        ("sec_monitor_enabled", "0", "特定航线秒级高频监控与核验占座总开关(1开启/0关闭)"),
+        ("sec_monitor_interval", "6", "特定航线秒级监控日常请求间隔(秒, 1~300)"),
+        ("sec_release_time", "10:00", "长龙畅飞卡每日提前30天滚动放票时刻(北京时间 HH:MM)"),
+        ("sec_night_pause", "1", "秒级监控凌晨防风控休眠保护(1开启00:30~07:00暂停查票/0关闭)"),
         ("all_patrol_enabled", "0", "全网全量航线定时普查总开关(1开启/0关闭)"),
         ("night_silent_enabled", "1", "夜间防风控静默避让开关(1开启/0关闭)"),
         ("night_start_hour", "0", "夜间静默开始时间(点)"),
         ("night_end_hour", "7", "夜间静默结束时间(点)"),
         ("full_patrol_times", "09:00,20:00", "每日全量航线普查定时点(HH:mm, 至多3个以逗号分隔)"),
         ("auto_first_login_patrol_enabled", "1", "每日首位登录会员自动触发全网普查(1开启/0关闭)"),
+        ("webhook_enabled", "0", "占座成功Webhook推送通知开关(1开启/0关闭)"),
+        ("webhook_url", "", "Webhook推送目标地址(支持多个换行或逗号分隔)"),
+        ("webhook_type", "auto", "Webhook平台类型(auto/wecom/feishu/dingtalk/bark/custom)"),
+        ("webhook_secret", "", "飞书或钉钉群机器人加签密钥Secret(选填)"),
+        ("webhook_notify_fail", "1", "核验到余票但占座受阻时发送Webhook告警(1开启/0关闭)"),
     ]
     for k, v, desc in default_configs:
         conn.execute("""
@@ -793,24 +848,89 @@ def set_full_patrol_times(times: list[str]) -> list[str]:
     update_patrol_config({"full_patrol_times": val})
     return cleaned
 
-def get_patrol_switches() -> dict[str, bool]:
-    """读取 30 条热门巡检与全量普查的启用开关状态"""
+def _normalize_hhmm(val: str, default: str = "10:00") -> str:
+    raw = str(val or "").strip()
+    m = re.match(r"^(\d{1,2}):(\d{1,2})$", raw)
+    if not m:
+        return default
+    hh, mm = int(m.group(1)), int(m.group(2))
+    if 0 <= hh <= 23 and 0 <= mm <= 59:
+        return f"{hh:02d}:{mm:02d}"
+    return default
+
+def get_patrol_switches() -> dict:
+    """读取重点巡检、秒级盯盘与全量普查的启用开关、放票时刻及间隔状态"""
     cfg = get_patrol_config()
+    try:
+        sec_iv = float(cfg.get("sec_monitor_interval", "6") or 6)
+    except Exception:
+        sec_iv = 6.0
     return {
         "hot_enabled": cfg.get("hot_patrol_enabled", "0") in ("1", "true", "True"),
-        "all_enabled": cfg.get("all_patrol_enabled", "0") in ("1", "true", "True")
+        "sec_enabled": cfg.get("sec_monitor_enabled", "0") in ("1", "true", "True"),
+        "sec_interval": max(1.0, min(7200.0, sec_iv)),
+        "sec_release_time": _normalize_hhmm(cfg.get("sec_release_time", "10:00"), "10:00"),
+        "sec_night_pause": cfg.get("sec_night_pause", "1") not in ("0", "false", "False"),
+        "all_enabled": cfg.get("all_patrol_enabled", "0") in ("1", "true", "True"),
     }
 
-def set_patrol_switches(hot_enabled: bool | None = None, all_enabled: bool | None = None) -> dict[str, bool]:
-    """更新 30 条热门巡检与全量普查的启用开关状态"""
+def set_patrol_switches(
+    hot_enabled: bool | None = None,
+    all_enabled: bool | None = None,
+    sec_enabled: bool | None = None,
+    sec_interval: float | int | None = None,
+    sec_release_time: str | None = None,
+    sec_night_pause: bool | None = None,
+) -> dict:
+    """更新重点巡检、秒级盯盘与全量普查的启用开关及滚动放票策略状态"""
     updates = {}
     if hot_enabled is not None:
         updates["hot_patrol_enabled"] = "1" if hot_enabled else "0"
     if all_enabled is not None:
         updates["all_patrol_enabled"] = "1" if all_enabled else "0"
+    if sec_enabled is not None:
+        updates["sec_monitor_enabled"] = "1" if sec_enabled else "0"
+    if sec_interval is not None:
+        try:
+            iv = max(1.0, min(7200.0, float(sec_interval)))
+            updates["sec_monitor_interval"] = str(int(iv) if iv.is_integer() else round(iv, 1))
+        except Exception:
+            pass
+    if sec_release_time is not None:
+        updates["sec_release_time"] = _normalize_hhmm(sec_release_time, "10:00")
+    if sec_night_pause is not None:
+        updates["sec_night_pause"] = "1" if sec_night_pause else "0"
     if updates:
         update_patrol_config(updates)
     return get_patrol_switches()
+
+def get_webhook_config() -> dict:
+    """读取 Webhook 通知配置"""
+    cfg = get_patrol_config()
+    return {
+        "enabled": cfg.get("webhook_enabled", "0") in ("1", "true", "True"),
+        "url": cfg.get("webhook_url", ""),
+        "type": cfg.get("webhook_type", "auto") or "auto",
+        "secret": cfg.get("webhook_secret", ""),
+        "notify_fail": cfg.get("webhook_notify_fail", "1") in ("1", "true", "True"),
+    }
+
+def save_webhook_config(w_cfg: dict) -> dict:
+    """持久化保存 Webhook 通知配置"""
+    updates = {}
+    if "enabled" in w_cfg and w_cfg["enabled"] is not None:
+        updates["webhook_enabled"] = "1" if w_cfg["enabled"] in (True, 1, "1", "true", "True") else "0"
+    if "url" in w_cfg and w_cfg["url"] is not None:
+        updates["webhook_url"] = str(w_cfg["url"]).strip()
+    if "type" in w_cfg and w_cfg["type"] is not None:
+        updates["webhook_type"] = str(w_cfg["type"]).strip() or "auto"
+    if "secret" in w_cfg and w_cfg["secret"] is not None:
+        updates["webhook_secret"] = str(w_cfg["secret"]).strip()
+    if "notify_fail" in w_cfg and w_cfg["notify_fail"] is not None:
+        updates["webhook_notify_fail"] = "1" if w_cfg["notify_fail"] in (True, 1, "1", "true", "True") else "0"
+    if updates:
+        update_patrol_config(updates)
+    return get_webhook_config()
 
 def can_claim_daily_first_patrol(today_str: str) -> bool:
     """检查今日是否尚未触发首位登录会员全网全量普查"""
@@ -846,11 +966,12 @@ def record_daily_first_patrol(today_str: str) -> bool:
 
 def get_min_bookable_date() -> str:
     """
-    长龙航空畅飞卡官方核心兑换规则：
-    须至少提前 3 天预约机位兑换（例如：今天23号最早只能预约兑换26号及以后的航班，23/24/25号均已截止无法兑换）。
+    长龙航空畅飞卡官方核心兑换规则（严格以北京时间 UTC+8 校准）：
+    须至少提前 3 天预约机位兑换（例如：北京时间今天23号最早只能预约兑换26号及以后的航班，23/24/25号均已截止无法兑换）。
     """
-    from datetime import datetime, timedelta
-    return (datetime.now() + timedelta(days=3)).strftime("%Y-%m-%d")
+    from datetime import datetime, timedelta, timezone
+    bjt_now = datetime.now(timezone(timedelta(hours=8)))
+    return (bjt_now + timedelta(days=3)).strftime("%Y-%m-%d")
 
 def get_available_dates(from_city: str, to_city: str) -> list[str]:
     """
@@ -1126,30 +1247,40 @@ def get_patrol_routes(user_id: str = "default") -> list[tuple[str, str]]:
     finally:
         conn.close()
 
-def get_all_unique_patrol_routes() -> list[tuple[str, str]]:
-    """从数据库聚合所有用户的重点监控航线（去重，供后台自动巡检机器人统一巡检入共享库）"""
+def get_all_unique_patrol_routes(user_id: str | None = None) -> list[tuple[str, str]]:
+    """仅聚合当前有效在线会员的重点监控航线（严格排除已退登旧手机号残留的孤儿航线）"""
     conn = get_connection()
     try:
         cur = conn.cursor()
-        cur.execute("SELECT DISTINCT from_city, to_city FROM patrol_routes")
+        if user_id:
+            cur.execute("SELECT DISTINCT from_city, to_city FROM patrol_routes WHERE user_id = ?", (user_id,))
+        else:
+            cur.execute("""
+                SELECT DISTINCT pr.from_city, pr.to_city
+                FROM patrol_routes pr
+                INNER JOIN user_profile up ON pr.user_id = up.user_id
+                WHERE COALESCE(up.token, '') != '' OR COALESCE(up.cookie, '') != ''
+            """)
         return [(r[0], r[1]) for r in cur.fetchall()]
     finally:
         conn.close()
 
 def get_patrol_routes_detailed(user_id: str = "default") -> list[dict]:
-    """从数据库读取指定用户的重点巡检航线详细列表 (包含配置名称、目标抢票日期、自动抢票锁单状态等)"""
+    """从数据库读取指定用户的重点巡检航线详细列表 (包含配置名称、目标抢票日期、指定航班号、自动抢票锁单与最新核验状态)"""
     conn = get_connection()
     try:
         cur = conn.cursor()
         cur.execute("PRAGMA table_info(patrol_routes)")
         cols = [c[1] for c in cur.fetchall()]
         has_user = "user_id" in cols
+        has_check_info = "last_check_info" in cols
         
         where_clause = "WHERE user_id = ?" if has_user else ""
         params = (user_id,) if has_user else ()
+        check_col = "last_check_info" if has_check_info else "'' AS last_check_info"
         
         cur.execute(f"""
-            SELECT from_city, to_city, route_name, target_date, flight_num, auto_grab, grab_status, order_id, pay_url, locked_at
+            SELECT id, from_city, to_city, route_name, target_date, flight_num, auto_grab, grab_status, order_id, pay_url, locked_at, {check_col}
             FROM patrol_routes {where_clause} 
             ORDER BY sort_order ASC, id ASC
         """, params)
@@ -1157,23 +1288,48 @@ def get_patrol_routes_detailed(user_id: str = "default") -> list[dict]:
         result = []
         for r in rows:
             result.append({
-                "from": r[0],
-                "to": r[1],
-                "name": r[2] if r[2] else f"{r[0]} ➔ {r[1]}",
-                "target_date": r[3] or "",
-                "flight_num": r[4] or "",
-                "auto_grab": int(r[5] or 0),
-                "grab_status": r[6] or "idle",
-                "order_id": r[7] or "",
-                "pay_url": r[8] or "",
-                "locked_at": r[9] or ""
+                "id": r[0],
+                "from": r[1],
+                "to": r[2],
+                "name": r[3] if r[3] else f"{r[1]} ➔ {r[2]}",
+                "target_date": r[4] or "",
+                "flight_num": r[5] or "",
+                "auto_grab": int(r[6] or 0),
+                "grab_status": r[7] or "idle",
+                "order_id": r[8] or "",
+                "pay_url": r[9] or "",
+                "locked_at": r[10] or "",
+                "last_check_info": r[11] or "",
             })
         return result
     finally:
         conn.close()
 
 def set_patrol_routes(routes: list, user_id: str = "default") -> int:
-    """更新指定用户的巡检航线列表 (保存航线、目标日期、自动锁单开关等设置)"""
+    """更新指定用户的巡检航线列表 (支持同一航线配置不同日期/航班号，保留后台最新已锁单状态防覆盖)"""
+    conn = get_connection()
+    now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+
+    # 读取库中现有的抢票锁单状态与最新核验摘要，避免前端保存旧快照时冲掉刚刚后台抢中的订单
+    existing_locked_map: dict[tuple, dict] = {}
+    try:
+        cur = conn.cursor()
+        cur.execute("""
+            SELECT from_city, to_city, target_date, flight_num, grab_status, order_id, pay_url, locked_at, last_check_info
+            FROM patrol_routes WHERE user_id = ?
+        """, (user_id,))
+        for er in cur.fetchall():
+            ekey = (er[0], er[1], er[2] or "", (er[3] or "").upper())
+            existing_locked_map[ekey] = {
+                "grab_status": er[4] or "idle",
+                "order_id": er[5] or "",
+                "pay_url": er[6] or "",
+                "locked_at": er[7] or "",
+                "last_check_info": er[8] or "",
+            }
+    except Exception:
+        pass
+
     cleaned = []
     seen = set()
     for item in routes:
@@ -1182,33 +1338,44 @@ def set_patrol_routes(routes: list, user_id: str = "default") -> int:
             to = str(item.get("to", "")).strip()
             name = str(item.get("name", "")).strip()
             target_date = str(item.get("target_date", "")).strip()
-            flight_num = str(item.get("flight_num", "")).strip()
+            flight_num = str(item.get("flight_num", "")).strip().upper()
             auto_grab = int(item.get("auto_grab") or 0)
             grab_status = str(item.get("grab_status") or "idle").strip()
             order_id = str(item.get("order_id", "")).strip()
             pay_url = str(item.get("pay_url", "")).strip()
             locked_at = str(item.get("locked_at", "")).strip()
-            if frm and to and (frm, to) not in seen:
-                seen.add((frm, to))
-                cleaned.append((frm, to, name, target_date, flight_num, auto_grab, grab_status, order_id, pay_url, locked_at))
+            last_check_info = str(item.get("last_check_info", "")).strip()
+
+            dedup_key = (frm, to, target_date, flight_num)
+            if frm and to and dedup_key not in seen:
+                seen.add(dedup_key)
+                ex = existing_locked_map.get(dedup_key)
+                if ex:
+                    if ex["grab_status"] == "locked" and grab_status != "locked" and ex["order_id"]:
+                        grab_status = "locked"
+                        order_id = ex["order_id"]
+                        pay_url = ex["pay_url"]
+                        locked_at = ex["locked_at"]
+                    if not last_check_info and ex["last_check_info"]:
+                        last_check_info = ex["last_check_info"]
+                cleaned.append((frm, to, name, target_date, flight_num, auto_grab, grab_status, order_id, pay_url, locked_at, last_check_info))
         elif isinstance(item, (list, tuple)) and len(item) >= 2:
             frm, to = str(item[0]).strip(), str(item[1]).strip()
             name = str(item[2]).strip() if len(item) > 2 else ""
-            if frm and to and (frm, to) not in seen:
-                seen.add((frm, to))
-                cleaned.append((frm, to, name, "", "", 0, "idle", "", "", ""))
+            dedup_key = (frm, to, "", "")
+            if frm and to and dedup_key not in seen:
+                seen.add(dedup_key)
+                cleaned.append((frm, to, name, "", "", 0, "idle", "", "", "", ""))
 
-    conn = get_connection()
-    now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
     try:
         with conn:
             conn.execute("DELETE FROM patrol_routes WHERE user_id = ?", (user_id,))
             for idx, r in enumerate(cleaned):
                 conn.execute(
                     """INSERT INTO patrol_routes 
-                    (from_city, to_city, route_name, sort_order, user_id, target_date, flight_num, auto_grab, grab_status, order_id, pay_url, locked_at, updated_at) 
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
-                    (r[0], r[1], r[2], idx + 1, user_id, r[3], r[4], r[5], r[6], r[7], r[8], r[9], now_str)
+                    (from_city, to_city, route_name, sort_order, user_id, target_date, flight_num, auto_grab, grab_status, order_id, pay_url, locked_at, last_check_info, updated_at) 
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                    (r[0], r[1], r[2], idx + 1, user_id, r[3], r[4], r[5], r[6], r[7], r[8], r[9], r[10], now_str)
                 )
         return len(cleaned)
     finally:
@@ -1216,41 +1383,82 @@ def set_patrol_routes(routes: list, user_id: str = "default") -> int:
 
 def update_patrol_route_grab_status(from_city: str, to_city: str, grab_status: str, 
                                     order_id: str = "", pay_url: str = "", locked_at: str = "", 
-                                    user_id: str = "default"):
-    """更新某条重点巡检航线的抢票锁单状态与订单号"""
+                                    user_id: str = "default", route_id: int | None = None,
+                                    target_date: str | None = None, last_check_info: str | None = None):
+    """更新某条重点/秒级监控航线的抢票锁单状态、订单号与核验摘要"""
+    conn = get_connection()
+    now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    try:
+        with conn:
+            if route_id is not None:
+                if last_check_info is not None:
+                    conn.execute("""
+                        UPDATE patrol_routes
+                        SET grab_status = ?, order_id = ?, pay_url = ?, locked_at = ?, last_check_info = ?, updated_at = ?
+                        WHERE id = ?
+                    """, (grab_status, order_id, pay_url, locked_at or now_str, last_check_info, now_str, int(route_id)))
+                else:
+                    conn.execute("""
+                        UPDATE patrol_routes
+                        SET grab_status = ?, order_id = ?, pay_url = ?, locked_at = ?, updated_at = ?
+                        WHERE id = ?
+                    """, (grab_status, order_id, pay_url, locked_at or now_str, now_str, int(route_id)))
+            elif target_date is not None:
+                conn.execute("""
+                    UPDATE patrol_routes 
+                    SET grab_status = ?, order_id = ?, pay_url = ?, locked_at = ?, updated_at = ?
+                    WHERE from_city = ? AND to_city = ? AND target_date = ? AND (user_id = ? OR user_id = 'default')
+                """, (grab_status, order_id, pay_url, locked_at or now_str, now_str, from_city, to_city, target_date, user_id))
+            else:
+                conn.execute("""
+                    UPDATE patrol_routes 
+                    SET grab_status = ?, order_id = ?, pay_url = ?, locked_at = ?, updated_at = ?
+                    WHERE from_city = ? AND to_city = ? AND (user_id = ? OR user_id = 'default')
+                """, (grab_status, order_id, pay_url, locked_at or now_str, now_str, from_city, to_city, user_id))
+    finally:
+        conn.close()
+
+def update_patrol_route_check_info(route_id: int, last_check_info: str):
+    """实时记录某条秒级监控航线最近一次核验的时间与余票结果"""
     conn = get_connection()
     now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
     try:
         with conn:
             conn.execute("""
-                UPDATE patrol_routes 
-                SET grab_status = ?, order_id = ?, pay_url = ?, locked_at = ?, updated_at = ?
-                WHERE from_city = ? AND to_city = ? AND (user_id = ? OR user_id = 'default')
-            """, (grab_status, order_id, pay_url, locked_at or now_str, now_str, from_city, to_city, user_id))
+                UPDATE patrol_routes SET last_check_info = ?, updated_at = ? WHERE id = ?
+            """, (str(last_check_info)[:250], now_str, int(route_id)))
     finally:
         conn.close()
 
 def get_active_auto_grab_routes(user_id: str | None = None) -> list[dict]:
-    """获取所有已开启自动抢票 (auto_grab=1) 且尚未抢中锁定的航线"""
+    """获取所有已开启自动抢票占座 (auto_grab=1)、尚未锁定且所属手机号当前处于有效登录态的航线（严禁跨账号串号抢票）"""
     conn = get_connection()
     try:
         cur = conn.cursor()
         if user_id:
             cur.execute("""
-                SELECT from_city, to_city, route_name, target_date, flight_num, auto_grab, grab_status, order_id, pay_url, user_id
-                FROM patrol_routes 
-                WHERE auto_grab = 1 AND grab_status != 'locked' AND user_id = ?
+                SELECT pr.id, pr.from_city, pr.to_city, pr.route_name, pr.target_date, pr.flight_num,
+                       pr.auto_grab, pr.grab_status, pr.order_id, pr.pay_url, pr.user_id
+                FROM patrol_routes pr
+                INNER JOIN user_profile up ON pr.user_id = up.user_id
+                WHERE pr.auto_grab = 1 AND pr.grab_status != 'locked' AND pr.user_id = ?
+                  AND (COALESCE(up.token, '') != '' OR COALESCE(up.cookie, '') != '')
+                ORDER BY pr.sort_order ASC, pr.id ASC
             """, (user_id,))
         else:
             cur.execute("""
-                SELECT from_city, to_city, route_name, target_date, flight_num, auto_grab, grab_status, order_id, pay_url, user_id
-                FROM patrol_routes 
-                WHERE auto_grab = 1 AND grab_status != 'locked'
+                SELECT pr.id, pr.from_city, pr.to_city, pr.route_name, pr.target_date, pr.flight_num,
+                       pr.auto_grab, pr.grab_status, pr.order_id, pr.pay_url, pr.user_id
+                FROM patrol_routes pr
+                INNER JOIN user_profile up ON pr.user_id = up.user_id
+                WHERE pr.auto_grab = 1 AND pr.grab_status != 'locked'
+                  AND (COALESCE(up.token, '') != '' OR COALESCE(up.cookie, '') != '')
+                ORDER BY pr.sort_order ASC, pr.id ASC
             """)
         rows = cur.fetchall()
         return [{
-            "from": r[0], "to": r[1], "name": r[2], "target_date": r[3], "flight_num": r[4],
-            "auto_grab": r[5], "grab_status": r[6], "order_id": r[7], "pay_url": r[8], "user_id": r[9]
+            "id": r[0], "from": r[1], "to": r[2], "name": r[3], "target_date": r[4] or "", "flight_num": r[5] or "",
+            "auto_grab": r[6], "grab_status": r[7], "order_id": r[8], "pay_url": r[9], "user_id": r[10]
         } for r in rows]
     finally:
         conn.close()
@@ -1418,6 +1626,18 @@ def get_monitor_history(limit: int = 20) -> list[dict]:
         cur = conn.cursor()
         cur.execute("SELECT time, status, summary FROM monitor_history ORDER BY id DESC LIMIT ?", (limit,))
         return [dict(r) for r in cur.fetchall()]
+    finally:
+        conn.close()
+
+def add_monitor_history(time_str: str, status: str, summary: str):
+    """写入单条监控核验或占座历史记录"""
+    conn = get_connection()
+    try:
+        with conn:
+            conn.execute(
+                "INSERT INTO monitor_history (time, status, summary) VALUES (?, ?, ?)",
+                (time_str, status, summary)
+            )
     finally:
         conn.close()
 

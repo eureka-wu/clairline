@@ -136,6 +136,8 @@ const lockingFlight = ref('');
 async function lockSeat(f) {
   lockingFlight.value = f.flightNo;
   try {
+    const tktPrice = Number(f.redeemPrice ?? 266.0);
+    const taxAmt = Number(f.adultTax ?? 190.0);
     const payload = {
       from_city: props.fromCity,
       to_city: props.toCity,
@@ -147,8 +149,12 @@ async function lockSeat(f) {
       departureTimeISO: f.departureTimeISO || '',
       arriveTimeISO: f.arriveTimeISO || '',
       cabinName: f.cabinCode || 'M',
-      ticketPrice: f.redeemPrice || 266.0,
-      adultTax: f.adultTax || 190.0,
+      cabinCode: f.cabinCode || 'M',
+      childCabinName: f.childCabinName || f.cabinCode || 'M',
+      childBaseCabinFlag: f.childBaseCabinFlag || 2,
+      ticketPrice: tktPrice,
+      adultTax: taxAmt,
+      totalPayAmount: f.totalPayAmount ?? Number((tktPrice + taxAmt).toFixed(2)),
       priceBase: f.priceBase || ''
     };
     const res = await createManualOrder(payload);
@@ -165,7 +171,12 @@ async function lockSeat(f) {
       });
       emit('close');
     } else {
-      alert('占座提示: ' + (res.errorMsg || res.error || '未能锁定机位'));
+      const tipMsg = res.errorMsg || res.error || '未能锁定机位';
+      if (typeof window !== 'undefined' && window.$dialog) {
+        window.$dialog('占座未成功', tipMsg, 'warning');
+      } else {
+        alert('占座提示: ' + tipMsg);
+      }
     }
   } catch (err) {
     alert('占座异常: ' + err.message);

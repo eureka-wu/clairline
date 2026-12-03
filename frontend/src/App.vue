@@ -4,6 +4,7 @@
     <AppHeader 
       v-model:currentTab="currentTab"
       :patrol-state="patrolState"
+      :sniper-state="sniperState"
       :auth-status="authStatus"
       :update-info="updateInfo"
       @open-patrol="handleOpenPatrol"
@@ -119,10 +120,11 @@
     <PatrolModal 
       :visible="patrolModalVisible"
       :patrol-state="patrolState"
+      :sniper-state="sniperState"
       @close="patrolModalVisible = false"
       @triggered="handlePatrolTriggered"
       @expand-full="handleExpandFull"
-      @saved="() => { showToast('监控配置已成功保存！'); }"
+      @saved="() => { startPatrolPolling(); }"
     />
 
     <!-- 会员登录同步向导模态框 (网页内嵌入抓包与证书指引) -->
@@ -289,6 +291,15 @@ const patrolState = ref({
   percent: 0,
   current_route: ''
 });
+const sniperState = ref({
+  running: false,
+  enabled: false,
+  interval_seconds: 5,
+  total_checks: 0,
+  last_summary: '',
+  last_locked_order: null
+});
+let lastAutoPopupOrderId = '';
 // 全网普查动态全屏进度条模态框
 const fullPatrolVisible = ref(false);
 
@@ -387,17 +398,36 @@ const formatMiniCurrentRoute = computed(() => {
 async function checkPatrolStatus() {
   try {
     const res = await fetchPatrolStatus();
+    if (res?.sniper) {
+      sniperState.value = res.sniper;
+      const lockedOrd = res.sniper.last_locked_order;
+      if (lockedOrd && lockedOrd.orderId && lockedOrd.orderId !== lastAutoPopupOrderId) {
+        if (lastAutoPopupOrderId !== '') {
+          lastAutoPopupOrderId = lockedOrd.orderId;
+          globalPayingOrder.value = lockedOrd;
+          showGlobalPayModal.value = true;
+          showToast(`🎉 秒级监控已成功占座 ${lockedOrd.flightNum}！请扫码支付`);
+          initData();
+        } else {
+          lastAutoPopupOrderId = lockedOrd.orderId;
+        }
+      } else if (lastAutoPopupOrderId === '') {
+        lastAutoPopupOrderId = lockedOrd?.orderId || '__none__';
+      }
+    }
     if (res?.state) {
       const wasRunning = patrolState.value.running;
       patrolState.value = res.state;
-      if (res.state.running) {
+      const keepPolling = res.state.running || res.sniper?.running || res.sniper?.enabled;
+      if (keepPolling) {
         if (!patrolPollTimer) {
-          patrolPollTimer = setInterval(checkPatrolStatus, 1000);
+          patrolPollTimer = setInterval(checkPatrolStatus, 1500);
         }
-        // 后台普查期间每 4 秒静默增量刷新一次大盘航线，让用户看到新查出来的航线
-        incrementalTick++;
-        if (incrementalTick % 4 === 0) {
-          initData();
+        if (res.state.running) {
+          incrementalTick++;
+          if (incrementalTick % 3 === 0) {
+            initData();
+          }
         }
       } else {
         incrementalTick = 0;
@@ -628,8 +658,10 @@ async function handleAuthSynced() {
   setTimeout(refreshAuthStatus, 1500);
   initData();
 
-  // 核心自动化流水线：仅在真实登录成功后才触发全网普查
-  startFullPatrol();
+  // 仅当本地数据库尚未初始化全网航线(<50条)且当前无活跃抢票任务时，才首次自动调起全网普查，绝不干扰日常重登抢票！
+  if (availableRoutes.value.length < 50 && !sniperState.value?.active_count) {
+    startFullPatrol();
+  }
 }
 
 // 就地微气泡状态与防抖定时器

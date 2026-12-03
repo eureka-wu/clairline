@@ -75,14 +75,14 @@
         <button 
           v-if="authStatus?.is_logged_in" type="button" 
           class="header-pill-btn patrol-pill"
-          :class="{ 'is-patrolling': patrolState?.running }"
+          :class="{ 'is-patrolling': patrolState?.running || sniperState?.running }"
           @click="$emit('open-patrol')"
-          title="航线监控与全网放票普查"
+          title="航线秒级监控、Webhook通知与全网放票普查"
         >
           <span 
             class="btn-icon-wrap icon-slate" 
             v-html="ICONS.radar" 
-            :class="{ 'spin-icon': patrolState?.running }"
+            :class="{ 'spin-icon': patrolState?.running || sniperState?.running }"
           ></span>
           <span class="btn-label-text">{{ headerLabel }}</span>
         </button>
@@ -117,28 +117,35 @@ const props = defineProps({
     type: Object,
     default: () => ({ running: false, mode: 'idle', completed: 0, total: 0 })
   },
+  sniperState: {
+    type: Object,
+    default: () => ({ running: false, enabled: false, interval_seconds: 5, total_checks: 0 })
+  },
   authStatus: {
     type: Object,
     default: () => ({ is_logged_in: false, user_name: '', mobile: '', cert_installed: false })
   },
   updateInfo: {
     type: Object,
-    default: () => ({ has_update: false, current_version: 'v2.1.3' })
+    default: () => ({ has_update: false, current_version: 'v2.1.10' })
   }
 });
 
 defineEmits(['update:currentTab', 'open-patrol', 'open-auth', 'open-update']);
 
 const headerLabel = computed(() => {
-  if (!props.patrolState?.running) {
-    return '航线监控';
+  if (props.patrolState?.running) {
+    const { mode, completed, total, percent } = props.patrolState;
+    const isAll = mode === 'all';
+    const safeTotal = total > 0 ? total : (isAll ? 397 : 30);
+    const prefix = isAll ? '普查中' : '监控中';
+    const pct = percent !== undefined && percent !== null ? ` (${percent}%)` : '';
+    return `${prefix} ${completed}/${safeTotal}${pct}`;
   }
-  const { mode, completed, total, percent } = props.patrolState;
-  const isAll = mode === 'all';
-  const safeTotal = total > 0 ? total : (isAll ? 397 : 30);
-  const prefix = isAll ? '普查中' : '监控中';
-  const pct = percent !== undefined && percent !== null ? ` (${percent}%)` : '';
-  return `${prefix} ${completed}/${safeTotal}${pct}`;
+  if (props.sniperState?.running) {
+    return `秒级盯盘 (${props.sniperState.interval_seconds || 5}s · ${props.sniperState.total_checks || 0}次)`;
+  }
+  return '航线监控';
 });
 </script>
 

@@ -6,15 +6,26 @@
 包含：余量查询、45天日历查询、官方可达航线反查
 """
 from __future__ import annotations
-import gzip, json, urllib.request, urllib.error
+import gzip, json, time, urllib.request, urllib.error
 from datetime import datetime
 from pathlib import Path
 from urllib.parse import quote, unquote
 import zipfile
+import requests
 
 API = "https://www.loongair.cn/webhandler.ashx"
 BACKEND_DIR = Path(__file__).resolve().parent
 PROJECT_DIR = BACKEND_DIR.parent
+
+# 全局复用 HTTP Keep-Alive 连接池 + 畅飞卡乘机人档案内存预缓存 (减少频繁新建TLS握手与锁单前置RTT)
+_SHARED_HTTP_SESSION = requests.Session()
+_SHARED_HTTP_SESSION.proxies = {"http": None, "https": None}
+_CARD_PASSENGER_CACHE: dict[str, dict] = {}
+
+
+class WafRateLimitError(RuntimeError):
+    """长龙网关 / 易盾 WAF 临时频率拦截异常 (非账号退登，需冷却退避而非踢出登录)"""
+    pass
 
 CITY_IATA = {
  '阿勒泰':'AAT','阿拉尔':'ACF','阿克苏':'AKU','巴中':'BZX','广州':'CAN','郑州':'CGO',
@@ -61,6 +72,8 @@ class SecCardClient:
         self.headers: dict = {}
         self.template: dict = {}
         self.demo: dict = {}
+        self._explicit_profile_bound: bool = False
+        self.http_session: requests.Session = _SHARED_HTTP_SESSION
         self.check_and_reload(force=True)
 
     def detect_saz_path(self) -> Path | None:
@@ -102,10 +115,11 @@ class SecCardClient:
             return ("saz", saz)
         return None
 
-    def load_from_profile(self, prof: dict | None):
+    def load_from_profile(self, prof: dict | None, explicit: bool = False):
         """
         根据指定用户的专属 profile 载入会员凭证与畅飞卡模板 (多用户完全隔离)
         """
+        self._explicit_profile_bound = explicit
         self.user_profile = prof or {}
         if not prof or not isinstance(prof, dict):
             self.headers = {}
@@ -168,12 +182,19 @@ class SecCardClient:
 
     def check_and_reload(self, force: bool = False):
         """
-        从数据库载入会员凭据 (用于后台常驻巡检机器人等非 Web 请求场景)
+        从数据库载入会员凭据 (若原绑定账号已退出清空，自动无缝切换至最新活跃登录账号)
         """
+        if self._explicit_profile_bound and self.headers and not force:
+            return
         try:
             import db
-            prof = db.get_any_active_user_profile() or db.get_user_profile('default')
-            self.load_from_profile(prof)
+            uid = (getattr(self, "user_profile", None) or {}).get("user_id")
+            prof = db.get_user_profile(uid) if uid else None
+            if not prof or not (prof.get("token") or prof.get("cookie")):
+                if not self._explicit_profile_bound:
+                    prof = db.get_any_active_user_profile() or db.get_user_profile('default')
+            if prof or force or not self.headers:
+                self.load_from_profile(prof, explicit=self._explicit_profile_bound)
         except Exception as e:
             print(f"[!] 加载会员凭据异常: {e}")
             self.headers = {}
@@ -278,8 +299,38 @@ class SecCardClient:
             self.template = params
             print(f"[{datetime.now().strftime('%H:%M:%S')}] 🔑 成功装载最新登录凭据 (来自 {self.saz_path.name})")
 
+    def _sync_rotated_session_if_present(self, resp: requests.Response):
+        """若长龙网关通过 Set-Cookie 轮换了 SESSION，立即同步至内存与 SQLite，防止后续请求凭旧号被踢(100001)"""
+        try:
+            new_sess = resp.cookies.get("SESSION")
+            if not new_sess:
+                sc_hdr = resp.headers.get("Set-Cookie") or ""
+                if "SESSION=" in sc_hdr:
+                    for part in sc_hdr.split(";"):
+                        part = part.strip()
+                        if part.startswith("SESSION="):
+                            new_sess = part.split("=", 1)[1].strip()
+                            break
+            if not new_sess or len(new_sess) < 8:
+                return
+            curr_token = (getattr(self, "user_profile", None) or {}).get("token") or ""
+            if new_sess != curr_token:
+                self.headers["Cookie"] = f"SESSION={new_sess}"
+                if "Authorization" in self.headers and self.headers["Authorization"]:
+                    self.headers["Authorization"] = new_sess
+                import db
+                prof = getattr(self, "user_profile", None) or {}
+                uid = prof.get("user_id")
+                if uid:
+                    prof["token"] = new_sess
+                    prof["cookie"] = f"SESSION={new_sess}"
+                    prof["headers"] = dict(self.headers)
+                    db.save_user_profile(prof, user_id=uid)
+        except Exception:
+            pass
+
     def call_api_raw(self, method: str, params: dict, retry_on_auth_err: bool = True) -> dict:
-        """底层原始 RPC 调用，返回完整 payload dict (包含 ErrorCode, ErrorMsg, Result)"""
+        """底层原始 RPC 调用，复用 Keep-Alive Session 并严格区分 WAF 限流(403/429)与真退登(100001)"""
         self.check_and_reload()
         if not self.headers:
             raise RuntimeError("长龙会员未登录：请点击右上角【手机验证码登录】完成绑定！")
@@ -291,39 +342,36 @@ class SecCardClient:
         data = {"paras": json.dumps(body_obj, ensure_ascii=False)}
 
         try:
-            import requests
-            resp = requests.post(API, data=data, headers=self.headers, timeout=15)
-            if resp.status_code == 403:
-                # 遇到 403 尝试通过 refreshToken 自动续期并重试一次
-                if retry_on_auth_err:
-                    try:
-                        from loongair_client import refresh_access_token
-                        ref_res = refresh_access_token()
-                        if ref_res.get("ok"):
-                            print("[*] 遇到 403 响应，已成功通过 refreshToken 自动换票并重试请求！")
-                            self.check_and_reload(force=True)
-                            return self.call_api_raw(method, params, retry_on_auth_err=False)
-                    except Exception as ex:
-                        print(f"[!] 自动续期异常: {ex}")
-                raise RuntimeError("长龙接口 403 Forbidden：登录 Session 已失效，请点击右上角使用手机验证码重新登录")
-            
+            # 使用手动拷贝 headers 传入复用连接池，不混染全局默认 cookie jar
+            resp = self.http_session.post(API, data=data, headers=self.headers, timeout=12)
+            self._sync_rotated_session_if_present(resp)
+            # 清空 session 级别隐式 cookie，统一由每个用户的 self.headers["Cookie"] 精确控制
+            self.http_session.cookies.clear()
+
+            if resp.status_code in (403, 429, 503):
+                # 关键修复：HTTP 403/429 是易盾 WAF 高频限流拦截，绝不能误判为账号退登或再去刷 refreshToken 加重封禁！
+                raise WafRateLimitError(
+                    f"触发长龙网关频率保护 (HTTP {resp.status_code})，请适当调大请求间隔或等待自动冷却恢复"
+                )
+
             resp.raise_for_status()
             payload = resp.json()
+        except WafRateLimitError:
+            raise
         except requests.exceptions.RequestException as e:
             raise RuntimeError(f"网络请求失败: {e}")
         except Exception as e:
-            if "Forbidden" in str(e):
-                raise
             raise RuntimeError(f"长龙接口异常: {e}")
 
         if payload.get("ErrorCode") == 100001:
-            # 未登录/Token过期：优先通过 refreshToken 尝试无感自动续期换票
+            # 真正的服务端 Session 失效 (100001)：尝试一次 refreshToken 无感换票
             if retry_on_auth_err:
                 try:
                     from loongair_client import refresh_access_token
-                    ref_res = refresh_access_token()
+                    uid = (getattr(self, "user_profile", None) or {}).get("user_id") or ""
+                    ref_res = refresh_access_token(user_id=uid)
                     if ref_res.get("ok"):
-                        print(f"[*] 捕捉到 100001，已成功通过 refreshToken 自动续期并重试请求！")
+                        print("[*] 捕捉到 100001，已成功通过 refreshToken 自动续期并重试请求！")
                         self.check_and_reload(force=True)
                         return self.call_api_raw(method, params, retry_on_auth_err=False)
                 except Exception as ex:
@@ -446,6 +494,10 @@ class SecCardClient:
 
             for c in fi.get("cabinInfos") or []:
                 real_cabin = decode_official_field(c.get("cabinName"), fp) or c.get("cabinCode") or "M"
+                child_info = c.get("childCabinInfo") or {}
+                raw_ccn = str(child_info.get("cabinName") or "")
+                child_cabin = decode_official_field(raw_ccn, fp) if raw_ccn else real_cabin
+                child_flag = int(child_info.get("baseCabinFlag") or 2)
                 price_base = c.get("priceBase") or ""
                 cabin_prod_codes = c.get("cabinProductCode") or []
                 flight_items.append({
@@ -462,6 +514,8 @@ class SecCardClient:
                     "secCardLeft": c.get("secCardBaseLeftCount", 0),
                     "normalLeft": c.get("leftCount", 0),
                     "cabinCode": real_cabin,
+                    "childCabinName": child_cabin or real_cabin,
+                    "childBaseCabinFlag": child_flag,
                     "priceBase": price_base,
                     "cabinProductCode": cabin_prod_codes[0] if cabin_prod_codes else price_base
                 })
@@ -484,11 +538,11 @@ class SecCardClient:
         res = self.call_api("getSecCardRedeemedCalendar", p)
         raw_map = res.get("calenderMap", {})
 
-        # 严格只保留【查询当天 + 60 天】窗口，丢弃之后 300 多天的未开放占位符
-        today = datetime.now()
+        # 严格只保留【北京时间当天 + 60 天】窗口，丢弃之后 300 多天的未开放占位符
+        from datetime import timedelta, timezone
+        today = datetime.now(timezone(timedelta(hours=8))).replace(tzinfo=None)
         if today.year < 2026: today = datetime(2026, 10, 22)
         today_str = today.strftime("%Y-%m-%d")
-        from datetime import timedelta
         max_date_str = (today + timedelta(days=60)).strftime("%Y-%m-%d")
         return {d: s for d, s in raw_map.items() if today_str <= d <= max_date_str}
 
@@ -516,32 +570,30 @@ class SecCardClient:
                 cities.add(c)
         return sorted(cities)
 
-    def create_sec_card_order(self, flight: dict, passenger: dict | None = None) -> dict:
+    def preload_card_and_passenger(self, force: bool = False) -> tuple[int, dict | None]:
         """
-        长龙航空 · 畅飞卡锁单占座 (生成未支付订单，锁定物理机位约 30 分钟，不代扣款)
-        严格依照长龙官方小程序 OrderCreate/createTicketOrderBySecCard 协议规范构造入参
+        预加载并缓存畅飞卡类型 (secCardType) 与绑定乘机人档案 (有效期 30 分钟)
+        使秒级抢票命中余位瞬间无需再发 2 次前置查询，实现 0.2s 单次请求极速直锁！
         """
         self.check_and_reload()
-
         import db
-        prof = getattr(self, "user_profile", None) or db.get_any_active_user_profile() or db.get_user_profile('default') or {}
-
-        # 1. 畅飞卡资产凭据解析
+        prof = getattr(self, "user_profile", None) or db.get_any_active_user_profile() or db.get_user_profile("default") or {}
         scg_tid = str(self.template.get("secCardGrantTid") or prof.get("sec_card_grant_tid") or "").strip()
         if not scg_tid:
-            return {
-                "ok": False,
-                "code": -1,
-                "errorMsg": "当前账号未绑定有效的畅飞卡 (缺少 secCardGrantTid)，请重新登录授权"
-            }
+            return 1, None
+
+        cache_key = f"{prof.get('user_id', 'default')}:{scg_tid}"
+        cached = _CARD_PASSENGER_CACHE.get(cache_key)
+        if cached and not force and (time.time() - cached.get("ts", 0) < 1800):
+            return cached["sec_card_type"], cached["official_psg"]
 
         channel = int(self.template.get("SaleChannel") or 76)
         if channel not in (76, 8):
             channel = 76
 
-        # 2. 从官方接口获取畅飞卡类型 (secCardType) 与绑定乘机人真实档案 (secCardPassengerList)
-        sec_card_type = 1
-        official_psg = None
+        sec_card_type = cached["sec_card_type"] if cached else 1
+        official_psg = cached["official_psg"] if cached else None
+
         try:
             detail_res = self.call_api_raw("detailSecCardGrant", {
                 "secCardGrantDto": {"tid": scg_tid},
@@ -575,6 +627,41 @@ class SecCardClient:
                     official_psg = p_list[0]
         except Exception as e:
             print(f"[!] 查询 secCardPassengerList 提示: {e}")
+
+        if official_psg:
+            _CARD_PASSENGER_CACHE[cache_key] = {
+                "ts": time.time(),
+                "sec_card_type": sec_card_type,
+                "official_psg": official_psg,
+            }
+        return sec_card_type, official_psg
+
+    def create_sec_card_order(self, flight: dict, passenger: dict | None = None, fast_lock: bool = False) -> dict:
+        """
+        长龙航空 · 畅飞卡锁单占座 (生成未支付订单，锁定物理机位约 30 分钟，不代扣款)
+        - fast_lock=True (秒级抢票直锁模式)：直接复用预缓存乘机人与刚核验的航班参数，省去 3 次前置请求，耗时 ~0.2s！
+        - fast_lock=False (手动点击占座模式)：提单前实时二次核准航班号与税费，防止页面旧缓存过期。
+        """
+        self.check_and_reload()
+
+        import db
+        prof = getattr(self, "user_profile", None) or db.get_any_active_user_profile() or db.get_user_profile('default') or {}
+
+        # 1. 畅飞卡资产凭据解析
+        scg_tid = str(self.template.get("secCardGrantTid") or prof.get("sec_card_grant_tid") or "").strip()
+        if not scg_tid:
+            return {
+                "ok": False,
+                "code": -1,
+                "errorMsg": "当前账号未绑定有效的畅飞卡 (缺少 secCardGrantTid)，请重新登录授权"
+            }
+
+        channel = int(self.template.get("SaleChannel") or 76)
+        if channel not in (76, 8):
+            channel = 76
+
+        # 2. 获取畅飞卡类型与绑定乘机人真实档案 (优先命中 30 分钟内存预缓存，0 额外请求！)
+        sec_card_type, official_psg = self.preload_card_and_passenger(force=False)
 
         # 组装乘机人信息 (优先官方卡绑定乘机人，确保姓名/证件/生日格式 100% 匹配)
         if passenger and isinstance(passenger, dict) and (passenger.get("certNumber") or passenger.get("foid")):
@@ -631,15 +718,23 @@ class SecCardClient:
         arr_hm = (flight.get("arr_time") or flight.get("arrTime") or "").strip()
         flight_date = (flight.get("flightDate") or flight.get("flight_date") or raw_dep_time[:10]).strip()
 
-        # 实时调用一次 secCardSearchFlights 核准真实航班号、跨天到达时间、舱位与精确应付总额 (ticketPrice + adultTaxRMBTotal)
-        dep_time_iso = ""
+        # 实时核准真实航班号、跨天到达时间、舱位与精确应付总额 (fast_lock=True 且参数已齐全时直接跳过二次查询！)
+        has_fresh_live_fields = bool(
+            fast_lock
+            and flight.get("departureTimeISO")
+            and flight.get("arriveTimeISO")
+            and flight.get("cabinCode")
+            and flight.get("totalPayAmount") is not None
+            and flight_num.startswith("GJ")
+        )
+        dep_time_iso = flight.get("departureTimeISO") or "" if has_fresh_live_fields else ""
         arr_time_iso = flight.get("arriveTimeISO") or ""
         cabin_name = flight.get("cabinName") or flight.get("cabinCode") or "M"
-        child_cabin_name = cabin_name
-        child_base_flag = 2
-        total_amount = None
+        child_cabin_name = flight.get("childCabinName") or cabin_name
+        child_base_flag = int(flight.get("childBaseCabinFlag") or 2)
+        total_amount = float(flight["totalPayAmount"]) if has_fresh_live_fields else None
 
-        if flight_date and dep_code and arr_code:
+        if not has_fresh_live_fields and flight_date and dep_code and arr_code:
             try:
                 q_params = dict(self.template)
                 q_params.update({
@@ -775,9 +870,25 @@ class SecCardClient:
         }
 
         print(f"[*] 正在向长龙提交畅飞卡锁单占座请求: {dep_code} ➔ {arr_code} {flight_num} ({cabin_name}舱) {dep_time_iso} 乘机人: {psg_name} 卡券TID: {scg_tid} 应付总额: ¥{total_amount}...")
-        raw_res = self.call_api_raw("OrderCreate/createTicketOrderBySecCard", order_params)
-        err_code = raw_res.get("ErrorCode", -1)
-        err_msg = raw_res.get("ErrorMsg") or raw_res.get("message") or ""
+
+        # 针对 10:00 放票高峰期长龙网关并发排队返回 "下单人数较多，请稍后重试" (ErrorCode=1)，自动微退避连狙最多 4 次！
+        raw_res = {}
+        err_code = -1
+        err_msg = ""
+        retry_delays = (0.28, 0.50, 0.78)
+        for attempt in range(len(retry_delays) + 1):
+            raw_res = self.call_api_raw("OrderCreate/createTicketOrderBySecCard", order_params)
+            err_code = raw_res.get("ErrorCode", -1)
+            err_msg = str(raw_res.get("ErrorMsg") or raw_res.get("message") or "")
+            if err_code == 0:
+                break
+            is_busy_queue = any(k in err_msg for k in ("人数较多", "稍后重试", "系统繁忙", "繁忙", "频繁"))
+            if is_busy_queue and attempt < len(retry_delays):
+                wait_s = retry_delays[attempt]
+                print(f"⚡ [高峰连狙 {attempt + 1}/{len(retry_delays)}] 遇到长龙排队『{err_msg}』，{wait_s:.2f}s 后自动极速重提锁单...")
+                time.sleep(wait_s)
+                continue
+            break
 
         if err_code == 0:
             res_obj = raw_res.get("Result", {})
@@ -809,6 +920,13 @@ class SecCardClient:
                 "ok": False,
                 "code": 100048,
                 "errorMsg": "您存在未支付订单，请前往订单列表支付或取消后再订票"
+            }
+        elif err_code in (100013, 100016) or "未查询到航班信息" in err_msg or "售罄" in err_msg or "无可利用" in err_msg:
+            print(f"⚠️ 长龙接口返回余位已空 ({err_code}): {raw_res}")
+            return {
+                "ok": False,
+                "code": err_code,
+                "errorMsg": f"手慢一步，该航班畅飞卡名额刚刚已被抢完 ({err_code}: {err_msg})"
             }
         else:
             print(f"⚠️ 长龙接口返回锁单失败: {raw_res}")
@@ -965,6 +1083,6 @@ def create_user_client(user_profile: dict | None) -> SecCardClient | None:
     if not token and not cookie:
         return None
     c = SecCardClient()
-    c.load_from_profile(user_profile)
+    c.load_from_profile(user_profile, explicit=True)
     return c
 

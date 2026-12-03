@@ -132,18 +132,25 @@ jobs:
             echo "Auto incremented to new tag: $TAG_NAME"
           fi
           echo "tag=${TAG_NAME}" >> $GITHUB_OUTPUT
+          if [[ "${TAG_NAME}" == *-grab* ]]; then
+            echo "is_grab=true" >> $GITHUB_OUTPUT
+            echo "rel_title=长龙航空 · 畅飞极速抢票专版 ${TAG_NAME}" >> $GITHUB_OUTPUT
+          else
+            echo "is_grab=false" >> $GITHUB_OUTPUT
+            echo "rel_title=长龙航空 · 畅飞智能助手 ${TAG_NAME}" >> $GITHUB_OUTPUT
+          fi
 
       - name: Create or Update GitHub Release
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ steps.vars.outputs.tag }}
-          name: "长龙航空 · 畅飞智能助手 ${{ steps.vars.outputs.tag }}"
+          name: ${{ steps.vars.outputs.rel_title }}
           body_path: docs/RELEASE_NOTES.md
           files: |
             release_assets/LoongAirHelper-Windows-EXE/*.exe
             release_assets/LoongAirHelper-macOS-AppleSilicon-DMG/*.dmg
           draft: false
-          prerelease: false
+          prerelease: ${{ steps.vars.outputs.is_grab == 'true' }}
 
   build-docker:
     name: Build & Push Multi-Arch Docker Image (GHCR)
@@ -173,7 +180,8 @@ jobs:
         with:
           images: ghcr.io/${{ github.repository }}
           tags: |
-            type=raw,value=latest
+            type=raw,value=latest,enable=${{ !contains(github.ref_name, '-grab') }}
+            type=raw,value=grab,enable=${{ contains(github.ref_name, '-grab') }}
             type=ref,event=tag
 
       - name: Build and push Docker image

@@ -25,7 +25,7 @@ ROOT_DIR = Path(__file__).resolve().parent.parent
 ASSETS_DIR = ROOT_DIR / "assets"
 FRONTEND_DIST = ROOT_DIR / "frontend" / "dist"
 ROUTES_SEED = ROOT_DIR / "backend" / "data" / "routes_seed.json"
-VERSION = "v2.1.3"
+VERSION = "v2.1.10"
 
 def build():
     print("=" * 65)
@@ -33,18 +33,19 @@ def build():
     print("[*] GitHub: https://github.com/eureka-wu/clairline")
     print("=" * 65)
 
-    # 0. 强力终止可能在后台运行的旧客户端进程，防止 dist 产物被占用出现 WinError 5 拒绝访问
+    # 0. 仅终止同名当前构建版本进程，避免意外关闭用户正在浏览的其他版本窗口
     try:
-        subprocess.run("taskkill /F /IM LoongAirHelper* /T", shell=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        subprocess.run(f"taskkill /F /IM LoongAirHelper-{VERSION}.exe /T", shell=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     except Exception:
         pass
 
-    # 1. 检查前端静态产物
-    if not (FRONTEND_DIST / "index.html").exists():
-        print("[!] 未检测到前端构建产物，正在执行 npm run build...")
+    # 1. 始终重新构建最新前端静态产物，杜绝打包进旧版 dist 缓存
+    if (ROOT_DIR / "frontend" / "package.json").exists():
+        print("[*] 正在执行前端最新构建 (npm run build)...")
         subprocess.run("npm run build", shell=True, cwd=str(ROOT_DIR / "frontend"), check=True)
-    else:
-        print("[+] 前端静态产物已就绪 (frontend/dist)")
+        print("[+] 前端静态产物构建完成 (frontend/dist)")
+    elif not (FRONTEND_DIST / "index.html").exists():
+        raise RuntimeError("未检测到 frontend/dist 构建产物！")
 
     # 2. 检查种子数据
     if not ROUTES_SEED.exists():
@@ -68,7 +69,7 @@ def build():
         f"--add-data={ROUTES_SEED};backend/data",
     ]
 
-    for fname in ["db.py", "seccard_client.py", "loongair_client.py", "auto_patrol.py", "scheduler.py", "server.py"]:
+    for fname in ["db.py", "seccard_client.py", "loongair_client.py", "auto_patrol.py", "scheduler.py", "webhook_notifier.py", "server.py"]:
         fpath = ROOT_DIR / "backend" / fname
         if fpath.exists():
             cmd.append(f"--add-data={fpath};backend")
@@ -84,7 +85,9 @@ def build():
         "--hidden-import=seccard_client",
         "--hidden-import=auto_patrol",
         "--hidden-import=scheduler",
+        "--hidden-import=webhook_notifier",
         "--hidden-import=loongair_client",
+        "--hidden-import=qrcode",
         "--hidden-import=webview",
         "--hidden-import=webview.platforms.edgechromium",
         "--hidden-import=pythonnet",
