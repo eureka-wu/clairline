@@ -121,7 +121,7 @@
               <span class="grab-head-badge" v-html="ICONS.zap"></span>
               <div>
                 <div class="grab-head-title">长龙畅飞助手 · 极速抢票桌面版</div>
-                <div class="grab-head-sub">纯本地单机客户端 · 免安装绿色运行</div>
+                <div class="grab-head-sub">纯本地单机 · 免安装绿色运行</div>
               </div>
             </div>
             <button type="button" class="grab-close-btn" @click="showGrabModal = false" v-html="ICONS.close"></button>
@@ -131,29 +131,29 @@
             <div class="grab-feature-item">
               <span class="feat-icon" v-html="ICONS.clock"></span>
               <div>
-                <div class="feat-title">10:00 滚动放票毫秒级卡点</div>
-                <div class="feat-desc">未到提前 30 天放票点保持零发包静默蹲守，到点准时高频冲刺</div>
+                <div class="feat-title">10:00 滚动放票卡点</div>
+                <div class="feat-desc">未开闸零发包蹲守，到点准时冲刺</div>
               </div>
             </div>
             <div class="grab-feature-item">
               <span class="feat-icon" v-html="ICONS.zap"></span>
               <div>
-                <div class="feat-title">跳过日历直查 · 0.2s 自动锁单占座</div>
-                <div class="feat-desc">直连底层余票库存，扫到畅飞卡名额自动锁单并生成收银台付款码</div>
+                <div class="feat-title">跳过日历 · 0.2s 自动占座</div>
+                <div class="feat-desc">直查底层余票，命中自动锁单出码</div>
               </div>
             </div>
             <div class="grab-feature-item">
               <span class="feat-icon" v-html="ICONS.rocket"></span>
               <div>
-                <div class="feat-title">多平台 Webhook 实时推送</div>
-                <div class="feat-desc">支持企业微信、飞书、钉钉、Bark 占座成功第一时间通知到手机</div>
+                <div class="feat-title">多平台 Webhook 推送</div>
+                <div class="feat-desc">支持企微、飞书、钉钉、Bark 实时通知</div>
               </div>
             </div>
             <div class="grab-feature-item">
               <span class="feat-icon" v-html="ICONS.shield"></span>
               <div>
-                <div class="feat-title">100% 本地私有与防限流护航</div>
-                <div class="feat-desc">账号凭据仅保存在本人电脑，内置凌晨休眠养号与网关频控退避</div>
+                <div class="feat-title">纯本地私有 · 防限流</div>
+                <div class="feat-desc">凭据仅存本地电脑，内置休眠与频控保护</div>
               </div>
             </div>
           </div>
@@ -166,17 +166,10 @@
               class="btn-quark-primary"
             >
               <span class="dl-icon" v-html="ICONS.rocket"></span>
-              <span>点击前往夸克网盘高速下载</span>
+              <span>前往夸克网盘下载</span>
             </a>
 
-            <a
-              href="https://github.com/eureka-wu/clairline/releases/tag/v2.1.10-grab"
-              target="_blank"
-              rel="noopener noreferrer"
-              class="link-github-backup"
-            >
-              GitHub Releases 备选下载 (Windows .exe / macOS .dmg) &rarr;
-            </a>
+            <div class="grab-platform-note">当前支持 Windows 电脑端</div>
           </div>
         </div>
       </div>
@@ -590,16 +583,11 @@ const headerLabel = computed(() => {
   align-items: center;
 }
 
-.link-github-backup {
+.grab-platform-note {
   font-size: 0.74rem;
-  font-weight: 600;
+  font-weight: 500;
   color: #64748b;
-  text-decoration: none;
-  transition: color 0.15s;
-}
-.link-github-backup:hover {
-  color: #0284c7;
-  text-decoration: underline;
+  line-height: 1.2;
 }
 
 /* 统一文字基线与字体 */
