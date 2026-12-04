@@ -204,7 +204,7 @@ def reset_user_auth(user: dict | None = None, token: str = "") -> dict:
 db.init_db()
 
 PORT = 3000
-APP_VERSION = "v2.1.10"
+APP_VERSION = "v2.1.11"
 GITHUB_REPO = "eureka-wu/clairline"
 client = SecCardClient()
 scheduler = MonitorScheduler(client)

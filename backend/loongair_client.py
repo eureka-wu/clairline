@@ -153,6 +153,37 @@ def _safe_parse_result(res: Optional[dict]) -> Any:
     return raw_res
 
 
+def _select_best_seccard(cards: list) -> dict | None:
+    """
+    从卡包列表筛选最合适用于机票兑换/查票的畅飞卡。
+    仅保留存在非空 scgTid 的卡片，彻底避免把航文旅护照等非兑票卡的 ppgTid 误当成 scgTid。
+    """
+    if not isinstance(cards, list):
+        return None
+
+    candidates = []
+    for item in cards:
+        if not isinstance(item, dict):
+            continue
+        plus_info = item.get("plusCard")
+        if not isinstance(plus_info, dict):
+            continue
+        scg = str(plus_info.get("scgTid") or "").strip()
+        if not scg:
+            continue
+        score = (
+            1 if plus_info.get("ifCanRedeemTicket") is True else 0,
+            1 if plus_info.get("activationStatus") == 1 else 0,
+            1 if plus_info.get("ppgPlusStatus") == 0 else 0,
+        )
+        candidates.append((score, plus_info))
+
+    if not candidates:
+        return None
+    candidates.sort(key=lambda pair: pair[0], reverse=True)
+    return candidates[0][1]
+
+
 def fetch_full_user_profile(headers: Dict[str, str]) -> Dict[str, Any]:
     """
     轻量快速获取会员核心档案与畅飞卡信息 (自动适配 App 渠道 8 与旧版渠道 76)
@@ -165,6 +196,7 @@ def fetch_full_user_profile(headers: Dict[str, str]) -> Dict[str, Any]:
         "card_name": "长龙畅飞卡",
         "encrypted_user_id": "",
         "sec_card_grant_tid": "",
+        "card_list_checked": False,
         "is_verified": 0
     }
 
@@ -207,21 +239,70 @@ def fetch_full_user_profile(headers: Dict[str, str]) -> Dict[str, Any]:
         headers
     )
     card_data = _safe_parse_result(card_res)
-    if isinstance(card_data, dict):
-        cards = card_data.get("cardInfoList", [])
-        if isinstance(cards, list) and len(cards) > 0:
-            plus_info = cards[0].get("plusCard", {})
-            if plus_info:
-                p_name = plus_info.get("ppoPlusProductName")
-                if p_name:
-                    profile["card_name"] = str(p_name).strip()
-                scg = plus_info.get("scgTid") or plus_info.get("ppgTid")
-                if scg:
-                    profile["sec_card_grant_tid"] = str(scg)
-                if plus_info.get("psgName") and profile["user_name"] == "长龙会员":
-                    profile["user_name"] = str(plus_info["psgName"]).strip()
+    if isinstance(card_data, dict) and "cardInfoList" in card_data:
+        profile["card_list_checked"] = True
+        cards = card_data.get("cardInfoList") or []
+        best_card = _select_best_seccard(cards)
+        if best_card:
+            p_name = best_card.get("ppoPlusProductName")
+            profile["card_name"] = str(p_name).strip() if p_name else "长龙畅飞卡"
+            profile["sec_card_grant_tid"] = str(best_card["scgTid"]).strip()
+            psg_name = str(best_card.get("psgName") or "").strip()
+            if psg_name and psg_name != "未绑定" and profile["user_name"] == "长龙会员":
+                profile["user_name"] = psg_name
+        else:
+            profile["sec_card_grant_tid"] = ""
+            profile["card_name"] = "未持有有效畅飞卡"
+            if isinstance(cards, list) and len(cards) > 0:
+                card_names = [
+                    str((c.get("plusCard") or {}).get("ppoPlusProductName") or "未知权益卡")
+                    for c in cards if isinstance(c, dict)
+                ]
+                print(f"[!] 检测到卡包权益 {card_names}，但均不含有效畅飞卡授权 scgTid（不可用于畅飞卡查票）")
 
     return profile
+
+
+def refresh_user_seccard(user_id: str = "") -> dict:
+    """
+    重新从长龙卡包拉取并筛选当前账号的有效畅飞卡 scgTid，自动修正旧库污染的卡片数据。
+    """
+    import db
+    if user_id:
+        prof = db.get_user_profile(user_id=user_id) or {}
+    else:
+        prof = db.get_any_active_user_profile() or db.get_user_profile("default") or {}
+
+    target_uid = prof.get("user_id") or user_id or "default"
+    token = prof.get("token") or ""
+    headers = prof.get("headers") or (build_app_headers(token) if token else {})
+    if not headers:
+        return {"ok": False, "error": "本地缺少登录凭据", "card_list_checked": False}
+
+    try:
+        remote_prof = fetch_full_user_profile(headers)
+    except Exception as e:
+        return {"ok": False, "error": str(e), "card_list_checked": False}
+
+    if not remote_prof.get("card_list_checked"):
+        return {"ok": False, "error": "卡包接口未返回 cardInfoList", "card_list_checked": False}
+
+    new_scg = str(remote_prof.get("sec_card_grant_tid") or "").strip()
+    new_card_name = str(remote_prof.get("card_name") or ("长龙畅飞卡" if new_scg else "未持有有效畅飞卡")).strip()
+
+    prof["sec_card_grant_tid"] = new_scg
+    prof["card_name"] = new_card_name
+    if isinstance(prof.get("template"), dict):
+        prof["template"]["secCardGrantTid"] = new_scg
+    prof["updated_at"] = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+
+    db.save_user_profile(prof, user_id=target_uid)
+    return {
+        "ok": bool(new_scg),
+        "sec_card_grant_tid": new_scg,
+        "card_name": new_card_name,
+        "card_list_checked": True,
+    }
 
 
 def send_sms_verify_code(mobile: str, check_param: str) -> dict:
@@ -335,11 +416,17 @@ def login_by_mobile_code(mobile: str, code: str, verify_id: str) -> dict:
         old_prof = {}
         try:
             import db
-            old_prof = db.get_user_profile() or {}
+            old_prof = db.get_user_profile(user_id=mobile) or {}
         except Exception:
             pass
 
-        scg_tid = remote_prof.get("sec_card_grant_tid") or old_prof.get("sec_card_grant_tid") or ""
+        if remote_prof.get("card_list_checked"):
+            scg_tid = remote_prof.get("sec_card_grant_tid") or ""
+            card_name = remote_prof.get("card_name") or "未持有有效畅飞卡"
+        else:
+            scg_tid = old_prof.get("sec_card_grant_tid") or ""
+            card_name = old_prof.get("card_name") or "长龙畅飞卡"
+
         cert_num = remote_prof.get("cert_number") or old_prof.get("cert_number") or ""
         enc_uid = remote_prof.get("encrypted_user_id") or encrypted_user_id or old_prof.get("encrypted_user_id") or ""
 
@@ -365,7 +452,7 @@ def login_by_mobile_code(mobile: str, code: str, verify_id: str) -> dict:
             "cert_number": cert_num,
             "token": base64_session_id,
             "cookie": f"SESSION={base64_session_id}",
-            "card_name": remote_prof.get("card_name") if remote_prof.get("card_name") != "长龙畅飞卡" else (old_prof.get("card_name") or "长龙畅飞卡"),
+            "card_name": card_name,
             "encrypted_user_id": enc_uid,
             "sec_card_grant_tid": scg_tid,
             "is_verified": remote_prof.get("is_verified") or result_obj.get("IsCertified") or old_prof.get("is_verified") or 1,

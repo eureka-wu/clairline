@@ -71,18 +71,34 @@
           <span class="btn-label-text login-text">手机验证码登录</span>
         </button>
 
-        <!-- 2. 航线监控按钮 -->
+        <!-- 2. 独立全网普查一级入口 + 航线监控按钮 -->
+        <button
+          v-if="authStatus?.is_logged_in"
+          type="button"
+          class="header-pill-btn full-patrol-pill"
+          :class="{ 'is-patrolling': patrolState?.running && patrolState?.mode === 'all' }"
+          @click="$emit('open-full-patrol')"
+          title="一键扫描全国直飞航线未来 30 天放票日历"
+        >
+          <span
+            class="btn-icon-wrap icon-cyan"
+            v-html="ICONS.radar"
+            :class="{ 'spin-icon': patrolState?.running && patrolState?.mode === 'all' }"
+          ></span>
+          <span class="btn-label-text">{{ fullPatrolLabel }}</span>
+        </button>
+
         <button 
           v-if="authStatus?.is_logged_in" type="button" 
           class="header-pill-btn patrol-pill"
-          :class="{ 'is-patrolling': patrolState?.running || sniperState?.running }"
+          :class="{ 'is-patrolling': (patrolState?.running && patrolState?.mode !== 'all') || sniperState?.running }"
           @click="$emit('open-patrol')"
-          title="航线秒级监控、Webhook通知与全网放票普查"
+          title="航线秒级监控与Webhook通知"
         >
           <span 
             class="btn-icon-wrap icon-slate" 
             v-html="ICONS.radar" 
-            :class="{ 'spin-icon': patrolState?.running || sniperState?.running }"
+            :class="{ 'spin-icon': (patrolState?.running && patrolState?.mode !== 'all') || sniperState?.running }"
           ></span>
           <span class="btn-label-text">{{ headerLabel }}</span>
         </button>
@@ -127,20 +143,28 @@ const props = defineProps({
   },
   updateInfo: {
     type: Object,
-    default: () => ({ has_update: false, current_version: 'v2.1.10' })
+    default: () => ({ has_update: false, current_version: 'v2.1.11' })
   }
 });
 
-defineEmits(['update:currentTab', 'open-patrol', 'open-auth', 'open-update']);
+defineEmits(['update:currentTab', 'open-patrol', 'open-full-patrol', 'open-auth', 'open-update']);
+
+const fullPatrolLabel = computed(() => {
+  if (props.patrolState?.running && props.patrolState?.mode === 'all') {
+    const { completed, total, percent } = props.patrolState;
+    const safeTotal = total > 0 ? total : 397;
+    const pct = percent !== undefined && percent !== null ? ` (${percent}%)` : '';
+    return `普查中 ${completed}/${safeTotal}${pct}`;
+  }
+  return '全网普查';
+});
 
 const headerLabel = computed(() => {
-  if (props.patrolState?.running) {
-    const { mode, completed, total, percent } = props.patrolState;
-    const isAll = mode === 'all';
-    const safeTotal = total > 0 ? total : (isAll ? 397 : 30);
-    const prefix = isAll ? '普查中' : '监控中';
+  if (props.patrolState?.running && props.patrolState?.mode !== 'all') {
+    const { completed, total, percent } = props.patrolState;
+    const safeTotal = total > 0 ? total : 30;
     const pct = percent !== undefined && percent !== null ? ` (${percent}%)` : '';
-    return `${prefix} ${completed}/${safeTotal}${pct}`;
+    return `监控中 ${completed}/${safeTotal}${pct}`;
   }
   if (props.sniperState?.running) {
     return `秒级盯盘 (${props.sniperState.interval_seconds || 5}s · ${props.sniperState.total_checks || 0}次)`;
@@ -392,12 +416,29 @@ const headerLabel = computed(() => {
   box-shadow: 0 2px 6px rgba(2, 132, 199, 0.35);
 }
 
-/* 巡检执行中的高亮与旋转动画 */
+/* 全网普查按钮样式与巡检执行中脉冲高亮 */
+.full-patrol-pill {
+  border-color: #bae6fd;
+  background: #f0f9ff;
+}
+
+.full-patrol-pill .btn-label-text {
+  color: #0369a1;
+  font-weight: 700;
+}
+
+.full-patrol-pill:hover {
+  background: #e0f2fe;
+  border-color: #7dd3fc;
+}
+
+.full-patrol-pill.is-patrolling,
 .patrol-pill.is-patrolling {
   border-color: #86efac;
   background: #f0fdf4;
 }
 
+.full-patrol-pill.is-patrolling .btn-label-text,
 .patrol-pill.is-patrolling .btn-label-text {
   color: #166534;
   font-weight: 700;

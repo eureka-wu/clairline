@@ -8,6 +8,7 @@
       :auth-status="authStatus"
       :update-info="updateInfo"
       @open-patrol="handleOpenPatrol"
+      @open-full-patrol="handleHeaderFullPatrol"
       @open-auth="openAuthModal(false)"
       @open-update="openUpdateModal"
     />
@@ -65,6 +66,16 @@
             >
               <span v-html="ICONS.phone" style="display:inline-flex;"></span>
               <span>手机验证码登录长龙会员</span>
+            </button>
+            <button
+              v-else
+              type="button"
+              class="btn-primary"
+              style="padding:7px 18px; display:inline-flex; align-items:center; gap:6px;"
+              @click="handleHeaderFullPatrol"
+            >
+              <span v-html="ICONS.radar" style="display:inline-flex;"></span>
+              <span>立即全网普查</span>
             </button>
           </div>
         </div>
@@ -144,6 +155,24 @@
       @close="updateModalVisible = false"
       @ignore-version="handleIgnoreVersion"
     />
+
+    <!-- 首次空大盘轻引导弹窗 -->
+    <Teleport to="body">
+      <div v-if="firstPatrolGuideVisible" class="first-guide-overlay" @click.self="dismissFirstPatrolGuide">
+        <div class="first-guide-card">
+          <div class="first-guide-icon" v-html="ICONS.radar"></div>
+          <div class="first-guide-title">首次同步全网放票大盘</div>
+          <div class="first-guide-desc">
+            当前本地暂无放票日历数据，建议先执行一次全网普查点亮全国可兑航线；
+            扫描支持后台静默运行，不影响浏览或配置监控。
+          </div>
+          <div class="first-guide-actions">
+            <button type="button" class="first-guide-btn-cancel" @click="dismissFirstPatrolGuide">稍后再说</button>
+            <button type="button" class="first-guide-btn-primary" @click="confirmFirstPatrolGuide">立即全网普查</button>
+          </div>
+        </div>
+      </div>
+    </Teleport>
 
     <!-- 全网探测普查全屏进度条模态框 -->
     <FullPatrolProgress 
@@ -302,6 +331,8 @@ const sniperState = ref({
 let lastAutoPopupOrderId = '';
 // 全网普查动态全屏进度条模态框
 const fullPatrolVisible = ref(false);
+// 首次空大盘轻引导弹窗
+const firstPatrolGuideVisible = ref(false);
 
 // 全局现代高质感 EXE 模态对话框 (支持普通提示与双选确认)
 const appDialog = ref({
@@ -598,13 +629,75 @@ async function startFullPatrol() {
       if (!res.already_running) {
         showToast('已全自动启动全网 397 条直飞航线普查！');
       }
-    } else {
-      if (res?.error && !res.error.includes('已有巡检')) {
-        showAppDialog('普查提示', res.error, 'warning');
+    } else if (res?.error && !res.error.includes('已有巡检')) {
+      patrolState.value.running = false;
+      fullPatrolVisible.value = false;
+      if (patrolPollTimer && !(sniperState.value.running || sniperState.value.enabled)) {
+        clearInterval(patrolPollTimer);
+        patrolPollTimer = null;
       }
+      showAppDialog('普查提示', res.error, 'warning');
     }
   } catch (err) {
+    patrolState.value.running = false;
+    fullPatrolVisible.value = false;
+    if (patrolPollTimer && !(sniperState.value.running || sniperState.value.enabled)) {
+      clearInterval(patrolPollTimer);
+      patrolPollTimer = null;
+    }
     showAppDialog('网络异常', '自动启动全网普查请求异常: ' + (err.message || '网络连接失败'), 'error');
+  }
+}
+
+function hasAnyAvailableCalendar() {
+  if ((summary.value?.totalDatePoints || 0) > 0) return true;
+  return availableRoutes.value.some(r => (r.availableDaysCount || (r.availableDates || []).length) > 0);
+}
+
+function checkShowFirstPatrolGuide(force = false) {
+  if (!authStatus.value?.is_logged_in || authStatus.value?.is_expired || patrolState.value.running) {
+    return;
+  }
+  if (hasAnyAvailableCalendar()) {
+    return;
+  }
+  if (!force && typeof sessionStorage !== 'undefined' && sessionStorage.getItem('clairline_skip_first_patrol_guide') === '1') {
+    return;
+  }
+  firstPatrolGuideVisible.value = true;
+}
+
+function dismissFirstPatrolGuide() {
+  firstPatrolGuideVisible.value = false;
+  try {
+    sessionStorage.setItem('clairline_skip_first_patrol_guide', '1');
+  } catch (e) {}
+}
+
+function confirmFirstPatrolGuide() {
+  firstPatrolGuideVisible.value = false;
+  startFullPatrol();
+}
+
+async function handleHeaderFullPatrol() {
+  if (!authStatus.value?.is_logged_in) {
+    showToast('「全网普查」需要使用会员账号凭证，请先登录！');
+    openAuthModal(false);
+    return;
+  }
+  if (patrolState.value.running) {
+    fullPatrolVisible.value = true;
+    return;
+  }
+  const ok = await showAppConfirm({
+    title: '启动全网放票普查',
+    message: '将扫描全国约 397 条直飞航线未来 30 天放票日历，预计耗时 2~3 分钟，支持最小化到后台静默运行。',
+    type: 'info',
+    confirmText: '立即开始',
+    cancelText: '暂不'
+  });
+  if (ok) {
+    startFullPatrol();
   }
 }
 
@@ -656,11 +749,9 @@ async function handleAuthSynced() {
   // 消除长龙官方接口异步网络时序差：延迟 600ms 与 1500ms 静默刷新，100% 自动显示真实姓名
   setTimeout(refreshAuthStatus, 600);
   setTimeout(refreshAuthStatus, 1500);
-  initData();
-
-  // 仅当本地数据库尚未初始化全网航线(<50条)且当前无活跃抢票任务时，才首次自动调起全网普查，绝不干扰日常重登抢票！
-  if (availableRoutes.value.length < 50 && !sniperState.value?.active_count) {
-    startFullPatrol();
+  await initData();
+  if (!sniperState.value?.active_count) {
+    checkShowFirstPatrolGuide(true);
   }
 }
 
@@ -1068,13 +1159,8 @@ onMounted(async () => {
     isInitialLoading.value = false;
   }
 
-  // 核心自动化机制：已登录但本地有票航线少于 50 条 (说明全网 397 条航线日历尚未普查全)，全自动调起全网普查！
-  if (authStatus.value?.is_logged_in) {
-    if (availableRoutes.value.length < 50 && !patrolState.value.running) {
-      console.log('检测到尚未完成全网 397 条航线普查，全自动调起全网普查向导...');
-      startFullPatrol();
-    }
-  }
+  // 已登录且本地大盘尚无任何放票日历时，弹出轻量引导（支持一键开扫或稍后再说）
+  checkShowFirstPatrolGuide(false);
 });
 
 </script>
@@ -1286,5 +1372,99 @@ onMounted(async () => {
 .loading-sub-desc {
   font-size: 0.82rem;
   color: #64748b;
+}
+
+/* 首次空大盘轻引导弹窗 */
+.first-guide-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 2100;
+  background: rgba(15, 23, 42, 0.52);
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 18px;
+}
+
+.first-guide-card {
+  width: 100%;
+  max-width: 420px;
+  background: #ffffff;
+  border-radius: 16px;
+  border: 1px solid #e2e8f0;
+  box-shadow: 0 20px 44px rgba(15, 23, 42, 0.22);
+  padding: 24px 22px 20px;
+  box-sizing: border-box;
+  text-align: center;
+}
+
+.first-guide-icon {
+  width: 46px;
+  height: 46px;
+  margin: 0 auto 12px;
+  border-radius: 12px;
+  background: linear-gradient(135deg, #0284c7 0%, #0369a1 100%);
+  color: #ffffff;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  box-shadow: 0 8px 18px rgba(2, 132, 199, 0.28);
+}
+
+.first-guide-title {
+  font-size: 1.05rem;
+  font-weight: 800;
+  color: #0f172a;
+  margin-bottom: 8px;
+}
+
+.first-guide-desc {
+  font-size: 0.84rem;
+  color: #475569;
+  line-height: 1.55;
+  margin-bottom: 20px;
+}
+
+.first-guide-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.first-guide-btn-cancel {
+  flex: 1;
+  height: 38px;
+  border-radius: 10px;
+  border: 1px solid #cbd5e1;
+  background: #f8fafc;
+  color: #475569;
+  font-size: 0.84rem;
+  font-weight: 700;
+  cursor: pointer;
+  transition: all 0.15s;
+}
+.first-guide-btn-cancel:hover {
+  background: #f1f5f9;
+  color: #0f172a;
+}
+
+.first-guide-btn-primary {
+  flex: 1.4;
+  height: 38px;
+  border-radius: 10px;
+  border: none;
+  background: linear-gradient(135deg, #0284c7 0%, #0369a1 100%);
+  color: #ffffff;
+  font-size: 0.84rem;
+  font-weight: 800;
+  cursor: pointer;
+  box-shadow: 0 6px 14px rgba(2, 132, 199, 0.25);
+  transition: all 0.15s;
+}
+.first-guide-btn-primary:hover {
+  filter: brightness(1.05);
+  transform: translateY(-1px);
 }
 </style>
