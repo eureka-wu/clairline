@@ -329,6 +329,28 @@ class SecCardClient:
                     print(f"[!] 自动续期异常: {ex}")
             raise RuntimeError("长龙会员登录凭据已过期 (100001)，请点击右上角【手机验证码登录】重新登录！")
 
+        if payload.get("ErrorCode") == 1 and "产品不存在" in str(payload.get("message") or "") and retry_on_auth_err:
+            try:
+                from loongair_client import refresh_user_seccard
+                uid = (getattr(self, "user_profile", None) or {}).get("user_id") or (self.template or {}).get("mobile") or "default"
+                fix_res = refresh_user_seccard(user_id=uid)
+                new_scg = str(fix_res.get("sec_card_grant_tid") or "").strip()
+                if fix_res.get("ok") and new_scg and new_scg not in (str(params.get("secCardGrantTid") or ""), str(params.get("scgTid") or "")):
+                    print(f"[*] 捕捉到“产品不存在”，已自动纠正畅飞卡授权 ID -> {new_scg} ({fix_res.get('card_name')}) 并重试！")
+                    self.check_and_reload(force=True)
+                    retry_params = dict(params)
+                    if "secCardGrantTid" in retry_params:
+                        retry_params["secCardGrantTid"] = new_scg
+                    if "scgTid" in retry_params:
+                        retry_params["scgTid"] = new_scg
+                    return self.call_api(method, retry_params, retry_on_auth_err=False)
+                if fix_res.get("card_list_checked") and not new_scg:
+                    raise RuntimeError("当前账号未检测到可用畅飞卡（请确认已购买并激活长龙畅飞卡，航文旅护照等非兑票权益卡不可用于查票）")
+            except RuntimeError:
+                raise
+            except Exception as ex:
+                print(f"[!] 自动重新选卡异常: {ex}")
+
         if payload.get("ErrorCode") != 0:
             raise RuntimeError(f"长龙接口错误 ({payload.get('ErrorCode')}): {payload.get('message')}")
         res_str = payload.get("Result", "{}")
