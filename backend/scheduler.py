@@ -22,8 +22,7 @@ import db
 from seccard_client import SecCardClient, CITY_IATA
 
 BACKEND_DIR = Path(__file__).resolve().parent
-DATA_DIR = BACKEND_DIR / "data"
-DATA_DIR.mkdir(parents=True, exist_ok=True)
+DATA_DIR = db.DATA_DIR
 
 class MonitorScheduler:
     def __init__(self, client: SecCardClient):

@@ -23,14 +23,21 @@ except ImportError:
     pass
 
 if getattr(sys, "frozen", False):
-    EXE_DIR = Path(sys.executable).resolve().parent
+    if sys.platform == "darwin":
+        # macOS .app 包内部可能只读 (DMG 直开 / App Translocation / /Applications 权限限制)
+        # 统一将用户数据与日志写入标准可写目录 ~/Library/Application Support/LoongAirHelper
+        EXE_DIR = Path.home() / "Library" / "Application Support" / "LoongAirHelper"
+        EXE_DIR.mkdir(parents=True, exist_ok=True)
+    else:
+        EXE_DIR = Path(sys.executable).resolve().parent
 else:
     EXE_DIR = Path(__file__).resolve().parent
 
-# 配置 WebView2 本地持久化缓存目录，确保 LocalStorage 与 Cookie 跨会话永久保持
-WEBVIEW_CACHE_DIR = EXE_DIR / "backend" / "data" / "webview_cache"
-WEBVIEW_CACHE_DIR.mkdir(parents=True, exist_ok=True)
-os.environ["WEBVIEW2_USER_DATA_FOLDER"] = str(WEBVIEW_CACHE_DIR)
+# 配置 Windows WebView2 本地持久化缓存目录，确保 LocalStorage 与 Cookie 跨会话永久保持
+if sys.platform == "win32":
+    WEBVIEW_CACHE_DIR = EXE_DIR / "backend" / "data" / "webview_cache"
+    WEBVIEW_CACHE_DIR.mkdir(parents=True, exist_ok=True)
+    os.environ["WEBVIEW2_USER_DATA_FOLDER"] = str(WEBVIEW_CACHE_DIR)
 
 LOG_DIR = EXE_DIR / "logs"
 LOG_DIR.mkdir(parents=True, exist_ok=True)

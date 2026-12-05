@@ -37,10 +37,10 @@ def generate_mac_icns():
         iconset_dir.mkdir(exist_ok=True)
         sizes = [16, 32, 64, 128, 256, 512]
         for s in sizes:
-            subprocess.run(f"sips -z {s} {s} {png_path} --out {iconset_dir}/icon_{s}x{s}.png", shell=True, check=True)
+            subprocess.run(["sips", "-z", str(s), str(s), str(png_path), "--out", str(iconset_dir / f"icon_{s}x{s}.png")], check=True)
             if s <= 256:
-                subprocess.run(f"sips -z {s*2} {s*2} {png_path} --out {iconset_dir}/icon_{s}x{s}@2x.png", shell=True, check=True)
-        subprocess.run(f"iconutil -c icns {iconset_dir} -o {icns_path}", shell=True, check=True)
+                subprocess.run(["sips", "-z", str(s * 2), str(s * 2), str(png_path), "--out", str(iconset_dir / f"icon_{s}x{s}@2x.png")], check=True)
+        subprocess.run(["iconutil", "-c", "icns", str(iconset_dir), "-o", str(icns_path)], check=True)
         shutil.rmtree(iconset_dir, ignore_errors=True)
         print("[+] macOS 原生高清图标生成成功: app_icon.icns")
         return icns_path
@@ -97,6 +97,8 @@ def build_mac():
         "--hidden-import=webhook_notifier",
         "--hidden-import=loongair_client",
         "--hidden-import=qrcode",
+        "--hidden-import=qrcode.image.pil",
+        "--hidden-import=PIL",
         "--hidden-import=webview",
         "--hidden-import=webview.platforms.cocoa",
         "--hidden-import=bottle",

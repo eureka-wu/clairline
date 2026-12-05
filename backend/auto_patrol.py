@@ -32,12 +32,11 @@ if hasattr(sys.stdout, "reconfigure"):
         sys.stderr.reconfigure(encoding="utf-8")
     except Exception: pass
 
+import db
+
 BACKEND_DIR = Path(__file__).resolve().parent
 PROJECT_DIR = BACKEND_DIR.parent
-DATA_DIR = BACKEND_DIR / "data"
-DATA_DIR.mkdir(parents=True, exist_ok=True)
-
-import db
+DATA_DIR = db.DATA_DIR
 import webhook_notifier
 from seccard_client import SecCardClient, CITY_IATA, WafRateLimitError, create_user_client
 # 默认 Top 30 核心热门抢兑航线 (机位流动最快，优先巡检)

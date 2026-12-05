@@ -45,8 +45,11 @@ elif ENV_DATA_DIR:
     SEED_FILE = DATA_DIR / "routes_seed.json"
 elif getattr(sys, "frozen", False):
     exe_path = Path(sys.executable).resolve()
+    if sys.platform == "darwin":
+        # macOS .app 打包体不可写入，数据统一持久化到 ~/Library/Application Support/LoongAirHelper
+        EXE_DIR = Path.home() / "Library" / "Application Support" / "LoongAirHelper"
     # 针对 PyInstaller 解压出的子进程（如 mitmdump.exe 位于 _MEIxxx 临时目录）
-    if "_MEI" in str(exe_path):
+    elif "_MEI" in str(exe_path):
         EXE_DIR = Path.cwd().resolve()
     else:
         EXE_DIR = exe_path.parent
