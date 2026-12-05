@@ -185,7 +185,7 @@
               <span>前往夸克网盘下载</span>
             </a>
 
-            <div class="grab-platform-note">当前支持 Windows 电脑端</div>
+            <div class="grab-platform-note">当前支持 Windows / macOS (M芯片) 电脑端</div>
           </div>
         </div>
       </div>
