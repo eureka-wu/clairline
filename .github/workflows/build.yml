@@ -168,13 +168,8 @@ jobs:
             echo "Auto incremented to new tag: $TAG_NAME"
           fi
           echo "tag=${TAG_NAME}" >> $GITHUB_OUTPUT
-          if [[ "${TAG_NAME}" == *-grab* || "${GITHUB_REF_NAME}" == "feature/order" ]]; then
-            echo "is_grab=true" >> $GITHUB_OUTPUT
-            echo "rel_title=长龙航空 · 畅飞极速抢票专版 ${TAG_NAME}" >> $GITHUB_OUTPUT
-          else
-            echo "is_grab=false" >> $GITHUB_OUTPUT
-            echo "rel_title=长龙航空 · 畅飞智能助手 ${TAG_NAME}" >> $GITHUB_OUTPUT
-          fi
+          echo "is_grab=true" >> $GITHUB_OUTPUT
+          echo "rel_title=长龙航空 · 畅飞极速抢票专版 ${TAG_NAME}" >> $GITHUB_OUTPUT
 
       - name: Create or Update GitHub Release
         env:

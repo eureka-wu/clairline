@@ -204,7 +204,7 @@ def reset_user_auth(user: dict | None = None, token: str = "") -> dict:
 db.init_db()
 
 PORT = 3000
-APP_VERSION = "v2.1.12"
+APP_VERSION = "v2.2.0"
 GITHUB_REPO = "eureka-wu/clairline"
 client = SecCardClient()
 scheduler = MonitorScheduler(client)
@@ -371,10 +371,10 @@ def _check_github_grab_release(target_ext: str) -> dict | None:
             tag = str(rel.get("tag_name") or "").strip()
             if not tag:
                 continue
-            # 抢票桌面版优先匹配 -grab 后缀，其次兼容普通 v* 版本
+            # 语义版本号优先（正式版 v2.2.0 优先于旧版 *-grab；同版本号时正式版优先）
             is_grab = "-grab" in tag.lower()
             ver_tuple = _parse_semver(tag)
-            score = (1 if is_grab else 0, ver_tuple)
+            score = (ver_tuple, 0 if is_grab else 1)
             if best is None or score > best["score"]:
                 dl_url = rel.get("html_url") or f"https://github.com/{GITHUB_REPO}/releases"
                 for asset in rel.get("assets") or []:

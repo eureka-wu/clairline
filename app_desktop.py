@@ -16,7 +16,7 @@ import time
 import threading
 from pathlib import Path
 
-if sys.platform == "win32" and "_PYI_SPLASH_IPC" in os.environ:
+if sys.platform == "win32" and getattr(sys, "frozen", False):
     try:
         import pyi_splash
         pyi_splash.update_text("正在启动本地引擎与航网大盘...")
@@ -91,7 +91,7 @@ def cleanup_proxy_if_needed():
     pass
 
 GITHUB_REPO_URL = "https://github.com/eureka-wu/clairline"
-APP_TITLE = f"长龙航空 · 畅飞智能助手 {getattr(server, 'APP_VERSION', 'v2.1.12')} (GitHub: eureka-wu/clairline)"
+APP_TITLE = f"长龙航空 · 畅飞智能助手 {getattr(server, 'APP_VERSION', 'v2.2.0')} (GitHub: eureka-wu/clairline)"
 
 def boot_log(msg: str):
     try:
@@ -117,8 +117,21 @@ def find_free_port(start_port: int = 3000, max_tries: int = 30) -> int:
                 continue
     return start_port
 
+def close_splash_if_alive():
+    """仅 Windows 冻结版执行：关闭 PyInstaller 启动闪屏画面（macOS 不加载 pyi_splash）"""
+    if sys.platform != "win32" or not getattr(sys, "frozen", False):
+        return
+    try:
+        import pyi_splash
+        if getattr(pyi_splash, "is_alive", lambda: True)():
+            pyi_splash.close()
+            boot_log("pyi_splash.close() executed")
+    except Exception as ex:
+        boot_log(f"pyi_splash.close() skipped: {ex}")
+
 def show_fatal_error(msg: str):
     """当发生严重致命异常时，弹出系统错误对话框并落盘日志，绝不静默闪退"""
+    close_splash_if_alive()
     boot_log(f"FATAL ERROR POPUP: {msg}")
     title = "长龙航空畅飞助手 - 运行异常"
     try:
@@ -198,13 +211,8 @@ def main():
             show_fatal_error(err_msg)
             sys.exit(1)
 
-        # 本地服务已就绪，平滑关闭启动闪屏画面 (仅 Windows 启用了 splash 时生效)
-        if sys.platform == "win32" and "_PYI_SPLASH_IPC" in os.environ:
-            try:
-                import pyi_splash
-                pyi_splash.close()
-            except Exception:
-                pass
+        # 本地服务已就绪，立即关闭 Windows 启动闪屏画面（防止一直悬浮在桌面窗口正中央）
+        close_splash_if_alive()
 
         # 5. 拉起 WebView2 桌面窗口
         boot_log("Importing webview and creating window...")
@@ -219,6 +227,7 @@ def main():
             text_select=True,
             zoomable=True
         )
+        window.events.shown += close_splash_if_alive
         window.events.closed += on_closed
 
         # 跨平台自适应 Webview 引擎 (Windows 使用 Edge Chromium, macOS 使用原生 Cocoa WebKit)
