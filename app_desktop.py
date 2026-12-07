@@ -16,14 +16,19 @@ import time
 import threading
 from pathlib import Path
 
-try:
-    import pyi_splash
-    pyi_splash.update_text("正在启动本地引擎与航网大盘...")
-except ImportError:
-    pass
+if sys.platform == "win32" and "_PYI_SPLASH_IPC" in os.environ:
+    try:
+        import pyi_splash
+        pyi_splash.update_text("正在启动本地引擎与航网大盘...")
+    except Exception:
+        pass
 
 if getattr(sys, "frozen", False):
-    EXE_DIR = Path(sys.executable).resolve().parent
+    if sys.platform == "darwin":
+        EXE_DIR = Path.home() / "Library" / "Application Support" / "LoongAirHelper"
+        EXE_DIR.mkdir(parents=True, exist_ok=True)
+    else:
+        EXE_DIR = Path(sys.executable).resolve().parent
 else:
     EXE_DIR = Path(__file__).resolve().parent
 
@@ -185,12 +190,13 @@ def main():
             show_fatal_error(err_msg)
             sys.exit(1)
 
-        # 本地服务已就绪，平滑关闭启动闪屏画面
-        try:
-            import pyi_splash
-            pyi_splash.close()
-        except ImportError:
-            pass
+        # 本地服务已就绪，平滑关闭启动闪屏画面 (仅 Windows 启用了 splash 时生效)
+        if sys.platform == "win32" and "_PYI_SPLASH_IPC" in os.environ:
+            try:
+                import pyi_splash
+                pyi_splash.close()
+            except Exception:
+                pass
 
         # 5. 拉起 WebView2 桌面窗口
         boot_log("Importing webview and creating window...")
