@@ -1323,24 +1323,6 @@ class AppHandler(http.server.SimpleHTTPRequestHandler):
                     self.send_json({"ok": False, "error": f"长龙官方航线校验失败：{err_msg}"}, 400)
             return
 
-        elif path == "/api/routes/delete":
-            user, _ = get_current_user_from_request(self)
-            if not user or not user.get("token"):
-                self.send_json({"ok": False, "error": "删除航线需先登录长龙会员账号！", "needLogin": True}, 401)
-                return
-            frm = str(body.get("from") or body.get("fromCity") or "").strip()
-            to = str(body.get("to") or body.get("toCity") or "").strip()
-            if not frm or not to:
-                self.send_json({"ok": False, "error": "缺少出发或目的城市参数"}, 400)
-                return
-            res = db.delete_flight_route(frm, to)
-            self.send_json({
-                "ok": True,
-                "deleted": res.get("deleted", 0),
-                "message": f"已删除航线【{frm} ➔ {to}】并同步清理对应日历缓存"
-            })
-            return
-
         elif path == "/api/auth/reset":
             user, token = get_current_user_from_request(self)
             res = reset_user_auth(user, token)
@@ -1425,20 +1407,6 @@ class AppHandler(http.server.SimpleHTTPRequestHandler):
                 return
             success = scheduler.remove_task(task_id)
             self.send_json({"ok": success})
-            return
-
-        elif path == "/api/routes/manage":
-            user, _ = get_current_user_from_request(self)
-            if not user or not user.get("token"):
-                self.send_json({"ok": False, "error": "删除航线需先登录长龙会员账号！", "needLogin": True}, 401)
-                return
-            frm = qs.get("from", [""])[0].strip()
-            to = qs.get("to", [""])[0].strip()
-            if not frm or not to:
-                self.send_json({"ok": False, "error": "缺少 from 或 to 参数"}, 400)
-                return
-            res = db.delete_flight_route(frm, to)
-            self.send_json({"ok": True, "deleted": res.get("deleted", 0), "message": f"已删除航线【{frm} ➔ {to}】"})
             return
 
         self.send_json({"ok": False, "error": f"404 Not Found: {path}"}, 404)

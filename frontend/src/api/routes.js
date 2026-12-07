@@ -1,5 +1,5 @@
 /**
- * 航线库管理 API 接口层（支持公开查询与官方验真增删）
+ * 航线库管理 API 接口层（支持公开查询与官方验真添加）
  */
 import { getAuthHeaders } from './auth.js';
 
@@ -23,19 +23,6 @@ export async function addVerifiedRoute(payload) {
       ...getAuthHeaders()
     },
     body: JSON.stringify(payload)
-  });
-  const data = await res.json().catch(() => ({ ok: false, error: `HTTP ${res.status}` }));
-  return { status: res.status, ...data };
-}
-
-export async function deleteManagedRoute(fromCity, toCity) {
-  const res = await fetch('/api/routes/delete', {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      ...getAuthHeaders()
-    },
-    body: JSON.stringify({ from: fromCity, to: toCity })
   });
   const data = await res.json().catch(() => ({ ok: false, error: `HTTP ${res.status}` }));
   return { status: res.status, ...data };
