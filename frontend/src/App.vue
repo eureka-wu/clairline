@@ -5,11 +5,9 @@
       v-model:currentTab="currentTab"
       :patrol-state="patrolState"
       :auth-status="authStatus"
-      :update-info="updateInfo"
       @open-full-patrol="handleHeaderFullPatrol"
       @open-routes="routeManageVisible = true"
       @open-auth="openAuthModal(false)"
-      @open-update="openUpdateModal"
     />
 
     <!-- 主体容器 (限制 1280px 居中) -->
@@ -141,14 +139,6 @@
       @refresh-auth="refreshAuthStatus"
     />
 
-    <!-- 软件检查更新与版本发布模态框 (方案 A) -->
-    <UpdateModal 
-      :visible="updateModalVisible"
-      :update-info="updateInfo"
-      @close="updateModalVisible = false"
-      @ignore-version="handleIgnoreVersion"
-    />
-
     <!-- 首次空大盘轻引导弹窗 -->
     <Teleport to="body">
       <div v-if="firstPatrolGuideVisible" class="first-guide-overlay" @click.self="dismissFirstPatrolGuide">
@@ -244,7 +234,6 @@ import SeatPopover from './components/SeatPopover.vue';
 import RouteDetailDrawer from './components/RouteDetailDrawer.vue';
 import RouteManageModal from './components/RouteManageModal.vue';
 import AuthModal from './components/AuthModal.vue';
-import UpdateModal from './components/UpdateModal.vue';
 import FlightMap from './components/FlightMap.vue';
 import AppDialog from './components/AppDialog.vue';
 import FullPatrolProgress from './components/FullPatrolProgress.vue';
@@ -253,7 +242,6 @@ import GrabPromoFloat from './components/GrabPromoFloat.vue';
 import { fetchAvailableRoutes, queryLiveFlights, refreshRouteCalendar } from './api/flights.js';
 import { fetchPatrolStatus, triggerPatrol } from './api/patrol.js';
 import { fetchAuthStatus } from './api/auth.js';
-import { checkSystemUpdate } from './api/system.js';
 import { DIRECT_MAP } from './data/routes-network.js';
 import { CITY_METADATA } from './data/city-meta.js';
 import { ICONS } from './data/icons.js';
@@ -455,7 +443,6 @@ const selectedRoute = ref({});
 const routeManageVisible = ref(false);
 const authModalVisible = ref(false);
 const autoStartCaptureOnOpen = ref(false);
-const updateModalVisible = ref(false);
 
 function openAuthModal(autoStart = false) {
   autoStartCaptureOnOpen.value = autoStart;
@@ -465,67 +452,6 @@ function openAuthModal(autoStart = false) {
 if (typeof window !== 'undefined') {
   window.$openAuthModal = openAuthModal;
 }
-
-const updateInfo = ref({
-  has_update: false,
-  current_version: 'v2.1.3',
-  latest_version: 'v2.1.3',
-  release_name: '',
-  release_notes: '',
-  page_url: 'https://github.com/eureka-wu/clairline/releases',
-  download_url: 'https://github.com/eureka-wu/clairline/releases'
-});
-
-async function runCheckUpdate(manual = false) {
-  try {
-    const res = await checkSystemUpdate();
-    if (res && res.ok) {
-      updateInfo.value = res;
-      const ignored = localStorage.getItem('ignored_update_version');
-      if (res.has_update) {
-        if (!manual && ignored === res.latest_version) {
-          return;
-        }
-        updateModalVisible.value = true;
-      } else {
-        if (manual) {
-          updateModalVisible.value = true;
-        }
-      }
-    } else if (manual) {
-      updateInfo.value = {
-        has_update: false,
-        current_version: 'v2.1.3',
-        latest_version: 'v2.1.3',
-        release_name: '长龙航空畅飞助手 v2.1.3',
-        release_notes: '当前已是最新发布版本，暂无新版本发布。可访问 GitHub 开源仓库获取最新动态。',
-        page_url: 'https://github.com/eureka-wu/clairline/releases'
-      };
-      updateModalVisible.value = true;
-    }
-  } catch (e) {
-    if (manual) {
-      updateInfo.value = {
-        has_update: false,
-        current_version: 'v2.1.3',
-        latest_version: 'v2.1.3',
-        release_name: '长龙航空畅飞助手 v2.1.3',
-        release_notes: '当前已是最新发布版本。',
-        page_url: 'https://github.com/eureka-wu/clairline/releases'
-      };
-      updateModalVisible.value = true;
-    }
-  }
-}
-
-function openUpdateModal() {
-  runCheckUpdate(true);
-}
-
-function handleIgnoreVersion(ver) {
-  showToast(`已跳过 ${ver} 的更新提示`);
-}
-
 
 function getInitialAuth() {
   try {
@@ -1076,8 +1002,7 @@ onMounted(async () => {
     await Promise.all([
       initData(),
       refreshAuthStatus(),
-      checkPatrolStatus(),
-      runCheckUpdate(false)
+      checkPatrolStatus()
     ]);
   } finally {
     isInitialLoading.value = false;
