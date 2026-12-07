@@ -177,16 +177,32 @@ jobs:
           fi
 
       - name: Create or Update GitHub Release
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: ${{ steps.vars.outputs.tag }}
-          name: ${{ steps.vars.outputs.rel_title }}
-          body_path: docs/RELEASE_NOTES.md
-          files: |
-            release_assets/LoongAirHelper-Windows-EXE/*.exe
-            release_assets/LoongAirHelper-macOS-AppleSilicon-DMG/*.dmg
-          draft: false
-          prerelease: ${{ steps.vars.outputs.is_grab == 'true' }}
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="${{ steps.vars.outputs.tag }}"
+          TITLE="${{ steps.vars.outputs.rel_title }}"
+          PRE_FLAG=""
+          if [[ "${{ steps.vars.outputs.is_grab }}" == "true" ]]; then
+            PRE_FLAG="--prerelease"
+          fi
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release edit "$TAG" --title "$TITLE" --notes-file docs/RELEASE_NOTES.md
+          else
+            gh release create "$TAG" --title "$TITLE" --notes-file docs/RELEASE_NOTES.md $PRE_FLAG
+          fi
+          for f in release_assets/LoongAirHelper-Windows-EXE/*.exe release_assets/LoongAirHelper-macOS-AppleSilicon-DMG/*.dmg; do
+            [ -f "$f" ] || continue
+            echo "[*] Uploading $f ..."
+            for attempt in 1 2 3; do
+              if gh release upload "$TAG" "$f" --clobber; then
+                break
+              fi
+              echo "[!] Upload attempt $attempt failed for $f, retrying in 5s..."
+              sleep 5
+              if [ "$attempt" -eq 3 ]; then exit 1; fi
+            done
+          done
 
   build-docker:
     name: Build & Push Multi-Arch Docker Image (GHCR)
