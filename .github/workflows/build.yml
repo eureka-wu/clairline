@@ -185,9 +185,11 @@ jobs:
           PRE_FLAG=""
           if [[ "${{ steps.vars.outputs.is_grab }}" == "true" ]]; then
             PRE_FLAG="--prerelease"
+          else
+            PRE_FLAG="--prerelease=false"
           fi
           if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release edit "$TAG" --title "$TITLE" --notes-file docs/RELEASE_NOTES.md
+            gh release edit "$TAG" --draft=false --title "$TITLE" --notes-file docs/RELEASE_NOTES.md $PRE_FLAG
           else
             gh release create "$TAG" --title "$TITLE" --notes-file docs/RELEASE_NOTES.md $PRE_FLAG
           fi
