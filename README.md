@@ -3,16 +3,15 @@
 [![GitHub Release](https://img.shields.io/github/v/release/eureka-wu/clairline?color=blue&logo=github)](https://github.com/eureka-wu/clairline/releases/latest)
 [![Vue 3](https://img.shields.io/badge/Frontend-Vue%203%20%2B%20Vite-42b883?logo=vuedotjs)](https://vuejs.org/)
 [![Python 3](https://img.shields.io/badge/Backend-Python%203%20%2B%20SQLite3-3776ab?logo=python)](https://www.python.org/)
-[![Platform](https://img.shields.io/badge/Platform-Windows%20%7C%20macOS%20%7C%20Web-0078d4?logo=windows)](https://github.com/eureka-wu/clairline/releases)
+[![Platform](https://img.shields.io/badge/Platform-Windows%20%7C%20macOS%20%7C%20Docker-0078d4?logo=windows)](https://github.com/eureka-wu/clairline/releases)
 [![License](https://img.shields.io/badge/License-MIT-green)](LICENSE)
 
 > 一款专为长龙航空旅客与常旅客打造的**纯本地、零抓包、数据私有、高颜值全景航网探索与智能兑换决策平台**。  
 > 支持**官方手机号短信验证码一键直登**（免代理、免证书），实时全景可视化全国 397+ 条直飞拓扑、未来 60 天放票日历、余票毫秒微气泡、官方接口验真航线库管理、全网普查停飞航线自动清理、高铁周边延伸接驳漫游与 SQLite 本地持久化。
 >
-- 🌐 **在线网页端体验**：[https://cl.nilook.com/](https://cl.nilook.com/)（手机 / 电脑浏览器免安装直达大盘）
-- 📥 **桌面版高速下载（夸克网盘）**：[https://pan.quark.cn/s/bb609cfbd1a8](https://pan.quark.cn/s/bb609cfbd1a8)
-- 🚀 **GitHub Releases 最新版**：[https://github.com/eureka-wu/clairline/releases/latest](https://github.com/eureka-wu/clairline/releases/latest)
-- 📦 **官方开源仓库**：[https://github.com/eureka-wu/clairline](https://github.com/eureka-wu/clairline)
+> - 📥 **桌面版高速下载（夸克网盘）**：[https://pan.quark.cn/s/bb609cfbd1a8](https://pan.quark.cn/s/bb609cfbd1a8)
+> - 🚀 **GitHub Releases 最新版**：[https://github.com/eureka-wu/clairline/releases/latest](https://github.com/eureka-wu/clairline/releases/latest)
+> - 📦 **官方开源仓库**：[https://github.com/eureka-wu/clairline](https://github.com/eureka-wu/clairline)
 
 ---
 
@@ -20,9 +19,8 @@
 
 | 使用场景 | 推荐形态 | 入口 / 获取方式 | 核心特点 |
 | :--- | :--- | :--- | :--- |
-| **手机 / 电脑随时查大盘** | **在线网页端 (`main`)** | [cl.nilook.com](https://cl.nilook.com/) | 免安装打开即查，精简顶栏 + 移动端适配，支持全网普查、地图探索与官方验真航线库管理 |
 | **本地单机 / 高效抢票** | **桌面绿色客户端 (`Releases`)** | [夸克网盘](https://pan.quark.cn/s/bb609cfbd1a8) / [GitHub Latest](https://github.com/eureka-wu/clairline/releases/latest) | Windows EXE + macOS (M芯片) DMG，纯本地单机，含 10:00 滚动放票卡点、秒级余票占座、Webhook 推送与自动检查更新 |
-| **NAS / 私有云自托管** | **Docker 镜像** | `ghcr.io/eureka-wu/clairline:latest` | 单容器 ~100MB，支持 x86_64 & ARM64，数据落盘私有化，手机可添加到主屏幕当 App 用 |
+| **NAS / 私有云自托管** | **Docker 镜像** | `ghcr.io/eureka-wu/clairline:latest` | 单容器 ~100MB，支持 x86_64 & ARM64，数据落盘私有化，局域网手机/电脑随时访问 |
 
 ---
 
@@ -240,7 +238,7 @@ python scripts/build_mac.py
   - **停飞航线自动清理**：取消高危手动删除入口，全网普查时对连续 60 天全无航班且经长龙官方可达航网二次核验不存在的停飞航线自动清理下架。
 - 📡 **筛选栏集成全网普查与后台微雷达**：
   - 登录后在筛选栏右侧一键发起全网 397+ 条直飞航线多线程普查，支持最小化至左下角半透明微雷达卡片，浏览大盘与地图互不干扰；
-  - **桌面 & 移动端全适配**：顶栏精简为「会员 / 航线管理 / GitHub」三项，375px 小屏同样清爽不溢出；网页端桌面版引导浮窗在移动端自动变为右侧贴边竖排书签，不遮挡航线卡片。
+  - **桌面 & 移动端全适配**：顶栏精简为「会员 / 航线管理 / GitHub」三项，小屏同样清爽不溢出。
 - 🗺️ **原生轻量矢量 SVG 动态航网大屏**：
   - **两档纯净色阶**：绿线（充裕）vs 灰线（紧俏），自带近期可兑航线流动光效粒子动画；
   - **一键全屏沉浸大屏**：支持城市聚焦筛选下拉搜索，点击航线右侧抽屉弹窗自适应滑出，带一键“恢复全貌”。
@@ -281,7 +279,6 @@ clairline/
 │   │   │   ├── AuthModal.vue         # 手机验证码直登、网易易盾安全滑块、清空凭据确认
 │   │   │   ├── RouteFilterBar.vue    # 出发/目的地级联、互换、排序与右侧全网普查入口 (Sticky 吸顶)
 │   │   │   ├── RouteManageModal.vue  # 长龙航线库管理弹窗 (el-select 拼音检索 + 官方验真入库)
-│   │   │   ├── GrabPromoFloat.vue    # 右下角 / 移动端竖排桌面版下载引导浮窗
 │   │   │   ├── RouteCard.vue         # 航线卡片 (时刻跨度、日期胶囊、纯粹接驳按钮)
 │   │   │   ├── SeatPopover.vue       # 就地轻量微气泡 (抗塌缩平稳蒙层、智能悬停保活)
 │   │   │   ├── RouteDetailDrawer.vue # 60天日期流、落地周边游与高铁接驳
