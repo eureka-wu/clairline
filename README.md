@@ -1,21 +1,34 @@
 # 长龙航线 · 智能大盘与航网规划助手
 
-[![GitHub Release](https://img.shields.io/github/v/release/eureka-wu/clairline?color=blue&logo=github)](https://github.com/eureka-wu/clairline/releases/tag/v2.1.3)
+[![GitHub Release](https://img.shields.io/github/v/release/eureka-wu/clairline?color=blue&logo=github)](https://github.com/eureka-wu/clairline/releases/latest)
 [![Vue 3](https://img.shields.io/badge/Frontend-Vue%203%20%2B%20Vite-42b883?logo=vuedotjs)](https://vuejs.org/)
 [![Python 3](https://img.shields.io/badge/Backend-Python%203%20%2B%20SQLite3-3776ab?logo=python)](https://www.python.org/)
-[![Platform](https://img.shields.io/badge/Platform-Windows%20%2F%20Web-0078d4?logo=windows)](https://github.com/eureka-wu/clairline)
+[![Platform](https://img.shields.io/badge/Platform-Windows%20%7C%20macOS%20%7C%20Web-0078d4?logo=windows)](https://github.com/eureka-wu/clairline/releases)
 [![License](https://img.shields.io/badge/License-MIT-green)](LICENSE)
 
 > 一款专为长龙航空旅客与常旅客打造的**纯本地、零抓包、数据私有、高颜值全景航网探索与智能兑换决策平台**。  
-> 现已全面升级**官方手机号短信验证码一键直登**（免代理、免证书），实时全景可视化中国航网 397 条直飞拓扑、未来 60 天放票日历、余票毫秒微气泡、高铁周边延伸接驳漫游、SQLite 本地持久化与多线程自动化普查。  
-> **官方开源仓库**：[https://github.com/eureka-wu/clairline](https://github.com/eureka-wu/clairline)  
-> **最新 Release 发布页**：[https://github.com/eureka-wu/clairline/releases/tag/v2.1.3](https://github.com/eureka-wu/clairline/releases/tag/v2.1.3)
+> 支持**官方手机号短信验证码一键直登**（免代理、免证书），实时全景可视化全国 397+ 条直飞拓扑、未来 60 天放票日历、余票毫秒微气泡、官方接口验真航线库管理、全网普查停飞航线自动清理、高铁周边延伸接驳漫游与 SQLite 本地持久化。
+>
+- 🌐 **在线网页端体验**：[https://cl.nilook.com/](https://cl.nilook.com/)（手机 / 电脑浏览器免安装直达大盘）
+- 📥 **桌面版高速下载（夸克网盘）**：[https://pan.quark.cn/s/bb609cfbd1a8](https://pan.quark.cn/s/bb609cfbd1a8)
+- 🚀 **GitHub Releases 最新版**：[https://github.com/eureka-wu/clairline/releases/latest](https://github.com/eureka-wu/clairline/releases/latest)
+- 📦 **官方开源仓库**：[https://github.com/eureka-wu/clairline](https://github.com/eureka-wu/clairline)
+
+---
+
+## 🧭 使用方式速览（按场景选择）
+
+| 使用场景 | 推荐形态 | 入口 / 获取方式 | 核心特点 |
+| :--- | :--- | :--- | :--- |
+| **手机 / 电脑随时查大盘** | **在线网页端 (`main`)** | [cl.nilook.com](https://cl.nilook.com/) | 免安装打开即查，精简顶栏 + 移动端适配，支持全网普查、地图探索与官方验真航线库管理 |
+| **本地单机 / 高效抢票** | **桌面绿色客户端 (`Releases`)** | [夸克网盘](https://pan.quark.cn/s/bb609cfbd1a8) / [GitHub Latest](https://github.com/eureka-wu/clairline/releases/latest) | Windows EXE + macOS (M芯片) DMG，纯本地单机，含 10:00 滚动放票卡点、秒级余票占座、Webhook 推送与自动检查更新 |
+| **NAS / 私有云自托管** | **Docker 镜像** | `ghcr.io/eureka-wu/clairline:latest` | 单容器 ~100MB，支持 x86_64 & ARM64，数据落盘私有化，手机可添加到主屏幕当 App 用 |
 
 ---
 
 ## 🎬 30 秒核心功能实机演示
 
-> 💡 **嫌看长文太累？** 30 秒带你沉浸式体验全景航网漫游、毫秒级余票微气泡、重点航线监控与后台自动化普查：
+> 💡 **嫌看长文太累？** 30 秒带你沉浸式体验全景航网漫游、毫秒级余票微气泡、动态航线库与全网后台普查：
 
 <div align="center">
   <video src="https://github.com/eureka-wu/clairline/releases/download/v2.0.0/LoongAirHelper_Promo.mp4" controls="controls" width="100%" style="max-width: 720px; border-radius: 14px; box-shadow: 0 10px 30px rgba(0,0,0,0.3);"></video>
@@ -26,8 +39,8 @@
 | :---: | :--- | :--- |
 | **00:00** | 🗺️ **航网大屏** | 397 条全国直飞拓扑，绿线代表近期可兑充裕，滚轮丝滑缩放漫游 |
 | **00:05** | ✈️ **列表大盘** | 60 天放票日历，点击绿色胶囊就地弹出班次余票微气泡（首末班时刻/余票数） |
-| **00:11** | 🎯 **重点监控** | 常用航线一键锁定，自定义巡检周期与专属度假备注 |
-| **00:16** | 📡 **全网普查** | 一键启动发光动态雷达，转入后台时右下角微雷达常驻监控 |
+| **00:11** | 🧭 **航线管理** | 官方接口实时验真添加新航线，全网普查自动清理无航班停飞航线 |
+| **00:16** | 📡 **全网普查** | 筛选栏右侧一键启动发光动态雷达，转入后台时左下角微雷达常驻监控 |
 | **00:22** | 🛡️ **本地安全** | 100% 本地 SQLite 数据私有化，手机验证码免抓包直登，绝不上传个人敏感凭据 |
 
 👉 **[下载 1080P 超清演示视频 (LoongAirHelper_Promo.mp4)](https://github.com/eureka-wu/clairline/releases/download/v2.0.0/LoongAirHelper_Promo.mp4)**
@@ -36,8 +49,8 @@
 
 ## 📸 2K 超清界面预览 (官方实机界面)
 
-### ✈️ 航线探索（列表大盘 · 居中 1280px · 2.7K 视网膜高清）
-吸顶智能筛选栏 + 航线卡片：展示首末班时刻跨度、60 天放票日期胶囊，已查验日期以绿色微标回显余票（如 `余16 · 12:59查`），点击日期就地弹出班次明细气泡；右下角常驻微雷达进度监控卡片。
+### ✈️ 航线探索（列表大盘 · 居中 1280px · 桌面/移动端自适应）
+极简顶栏（会员 / 航线管理 / GitHub）+ 吸顶智能筛选栏（右侧集成「全网普查」按钮）+ 航线卡片：展示首末班时刻跨度、60 天放票日期胶囊，已查验日期以绿色微标回显余票（如 `余16 · 12:59查`），点击日期就地弹出班次明细气泡；后台普查时左下角常驻微雷达进度监控卡片。
 
 ![航线探索列表](frontend/src/assets/table-view.png)
 
@@ -48,7 +61,7 @@
 
 ---
 
-## 🐳 Docker 一键部署（NAS / 私有云 24h 自动巡检推荐）
+## 🐳 Docker 一键部署（NAS / 私有云自托管推荐）
 
 > 💡 **无需安装 Python / Node.js，无需克隆代码，官方全架构镜像秒级启动！**  
 > 前后端同处于单个极轻量一体化镜像中（体积仅约 100MB），内存占用仅 ~40MB，支持 x86_64 与 ARM64（群晖/树莓派/Apple Silicon/VPS）。
@@ -94,30 +107,32 @@ docker run -d \
 
 ---
 
-## ⚡ 极速上手：下载 Release 绿色客户端 (桌面用户强烈推荐)
+## ⚡ 极速上手：下载绿色桌面客户端 (Windows / macOS)
 
-> **零环境依赖！无需安装 Python、无需配置 Node.js/npm，双击即开即用！**
+> **零环境依赖！无需安装 Python、无需配置 Node.js/npm，开箱即用，数据 100% 本地私有！**
 
 ### 📥 1. 下载预编译客户端
 
-前往 GitHub Releases 官方发布页，下载最新版本的客户端：
+提供**国内夸克网盘高速通道**与 **GitHub Releases 官方发布页** 双渠道下载（桌面客户端支持自动检查更新）：
 
-👉 **[下载最新发布版 (LoongAirHelper-v2.1.3.exe / LoongAirHelper-v2.1.3.dmg)](https://github.com/eureka-wu/clairline/releases/tag/v2.1.3)**
+- 👉 **[夸克网盘高速下载（国内推荐）](https://pan.quark.cn/s/bb609cfbd1a8)**
+- 👉 **[GitHub Releases 最新版下载 (Windows EXE / macOS DMG)](https://github.com/eureka-wu/clairline/releases/latest)**
 
-- **支持系统**：**Windows 10 / Windows 11 (64位)**；
-- **渲染内核**：依赖系统内置的 **Microsoft Edge WebView2**（Win 11 与绝大多数 Win 10 已出厂自带，无需额外安装）；
-- **完整内置**：单文件已完整打包 Python 3 运行时、SQLite 数据库引擎与前端所有构建产物；
-- **绿色便携**：无需任何安装程序，不写入系统注册表，所有数据存储在同级 SQLite 数据库中，随删即卸。
+| 平台 | 架构 | 文件形态 | 说明 |
+| :--- | :--- | :--- | :--- |
+| **Windows** | x64 (Win 10 / 11) | `LoongAirHelper-vX.Y.Z.exe` | 绿色单文件免安装版，基于系统内置 Edge WebView2，双击即用 |
+| **macOS** | Apple Silicon (M1–M4) | `LoongAirHelper-vX.Y.Z.dmg` | 原生 arm64 镜像，拖入「应用程序」即可使用 |
+
+> **macOS 首次启动提示**：由于未接入付费 Apple Developer 公证证书，首次打开若系统提示「无法验证开发者」，请右键点击 `LoongAirHelper.app` 选择「打开」，或在终端执行 `xattr -cr /Applications/LoongAirHelper.app` 即可正常启动。
 
 ### 🚀 2. 使用步骤（免抓包 · 手机验证码 3 秒直登）
-1. 下载 `LoongAirHelper-v2.0.0.exe` 保存至任意本地目录（如桌面或常用软件文件夹）；
-2. **双击直接运行**，客户端将自动启动本地服务并拉起现代桌面窗口；
-3. 点击界面右上角「**登录**」或「**长龙会员**」：
+1. 下载对应系统的最新客户端并直接运行，程序将自动启动本地服务并打开现代桌面窗口；
+2. 点击界面右上角「**手机验证码登录**」：
    - 输入您在长龙航空注册绑定的 **11 位手机号**；
    - 点击「获取验证码」，完成网易易盾官方安全拼图滑块；
    - 输入手机收到的 **6 位短信验证码**，点击「立即登录」；
-4. 系统将自动直连长龙官方换取会话凭证，并立即锁定呈现您的**真实姓名、乘云会员级别与畅飞卡资产**；
-5. 自由探索全国 397 条直飞航线大盘与 60 天放票日历，尽享一站式快速兑换规划！
+3. 系统将自动直连长龙官方换取会话凭证（多卡用户自动精准识别并自愈绑定畅飞卡），立即呈现您的**乘云会员身份与畅飞卡资产**；
+4. 点击筛选栏右侧「**全网普查**」即可同步全国 397+ 条直飞航线放票日历，自由探索大盘、矢量地图与动态航线库！
 
 ---
 
@@ -187,9 +202,9 @@ python backend/server.py
 
 ---
 
-### 方式三：开发者自行封包 Exe 客户端
+### 方式三：开发者自行封包桌面客户端
 
-若你对前端界面或后端接口进行了二次开发，并希望打包成单文件绿色 Exe：
+若你对前端界面或后端接口进行了二次开发，并希望自行打包客户端：
 
 ```bash
 # 1. 编译生成最新前端静态产物
@@ -201,10 +216,12 @@ cd ..
 python -m pip install pywebview PyInstaller requests
 
 # 3. 运行一键打包脚本
+# Windows:
 python build_exe.py
+# macOS (Apple Silicon):
+python scripts/build_mac.py
 ```
-打包成功后，单文件客户端将生成在：
-`dist/LoongAirHelper-v2.0.0.exe`（并同步复制 `dist/LoongAirHelper.exe`）。
+打包成功后，对应产物将生成在 `dist/` 目录下（如 `dist/LoongAirHelper-vX.Y.Z.exe` 或 `dist/LoongAirHelper-vX.Y.Z.dmg`）。
 
 ---
 
@@ -214,15 +231,16 @@ python build_exe.py
   - 彻底告别传统代理抓包与证书困扰，手机验证码直接调取官方接口秒级登录；
   - **自动换票自愈机制**：遇 403 / 100001 会话超期自动通过官方 `refresh_access_token` 透明续期，无需反复重登；
   - **清空凭据一键重置**：随时自主注销或切换登录账号，本地数据随心管理。
-- ✈️ **全网 397 条直飞航线大盘 (1280px 居中 · 吸顶筛选)**：
-  - 收录全国 71 座通航城市、397 条长龙直飞航线与 490 个定期航班基础拓扑；
+- ✈️ **全网 397+ 条直飞航线大盘 (1280px 居中 · 吸顶筛选)**：
+  - 内置全国 71+ 座通航城市、397+ 条长龙直飞航线与 490 个定期航班基础拓扑（并支持官方验真动态扩充）；
   - **筛选栏 Sticky 粘性吸顶**：长列表滚动时出发地/目的地/排序工具栏紧贴顶部，随时随地切换筛选。
-- 📋 **全新表格化重点监控配置 (不设上限 · 备注自定义)**：
-  - 重点监控全面重构为一行一行的表格列表，支持每条航线自定义名称与备注（如滑雪胜地、回老家专线）；
-  - 支持巡检批次时间自由调节（如每 25 分钟巡检一次），保存即生效；解除上限，随心关注。
-- 📊 **两级专属进度条与微雷达卡片**：
-  - **隔离式双进度条**：重点监控 Tab 仅展示重点巡检进度，全网普查 Tab 仅展示全量 397 条直飞拓扑普查进度；
-  - **右下角悬浮微雷达**：转入后台巡检后，右下角常驻半透明微雷达监控小部件，支持一键无缝重新展开全屏雷达大图。
+- 🧭 **长龙航线库管理与官方接口实时验真闭环**：
+  - 公开浏览全国已收录长龙航线与收录规则，支持与筛选栏一致的 `el-select` 拼音/中文/省份检索添加新航线（支持双向添加）；
+  - **官方强校验防脏数据**：添加前实时调用长龙官方接口验真，仅确认真实存在执飞航班的航线方可入库并自动拉取近 60 天日历；
+  - **停飞航线自动清理**：取消高危手动删除入口，全网普查时对连续 60 天全无航班且经长龙官方可达航网二次核验不存在的停飞航线自动清理下架。
+- 📡 **筛选栏集成全网普查与后台微雷达**：
+  - 登录后在筛选栏右侧一键发起全网 397+ 条直飞航线多线程普查，支持最小化至左下角半透明微雷达卡片，浏览大盘与地图互不干扰；
+  - **桌面 & 移动端全适配**：顶栏精简为「会员 / 航线管理 / GitHub」三项，375px 小屏同样清爽不溢出；网页端桌面版引导浮窗在移动端自动变为右侧贴边竖排书签，不遮挡航线卡片。
 - 🗺️ **原生轻量矢量 SVG 动态航网大屏**：
   - **两档纯净色阶**：绿线（充裕）vs 灰线（紧俏），自带近期可兑航线流动光效粒子动画；
   - **一键全屏沉浸大屏**：支持城市聚焦筛选下拉搜索，点击航线右侧抽屉弹窗自适应滑出，带一键“恢复全貌”。
@@ -236,41 +254,43 @@ python build_exe.py
 
 ```text
 clairline/
-├── app_desktop.py            # 基于 Edge WebView2 的轻量桌面客户端入口
-├── build_exe.py              # PyInstaller 一键封包绿色 Exe 脚本
+├── app_desktop.py            # 基于 pywebview 的轻量跨平台桌面客户端入口
+├── build_exe.py              # Windows PyInstaller 一键封包绿色 Exe 脚本
+├── scripts/build_mac.py      # macOS Apple Silicon (.app / .dmg) 打包与签名脚本
 ├── dev_runner.py             # 开发者单终端前后端并发与自动热重载调度器
 ├── dev.bat                   # Windows 极速一键协同开发启动脚本
 ├── backend/                  # Python 后端服务与 SQLite3 数据库引擎
 │   ├── data/                 # 本地数据存储目录 (除种子外已严格配置 .gitignore)
 │   │   ├── routes_seed.json  # 全网 490 个航班直飞航网种子 (开箱免配置初始化)
 │   │   └── changlong.db      # 本地私有 SQLite 数据库 (自动建表，不上传)
-│   ├── db.py                 # SQLite3 WAL 模式连接池、CRUD 与种子注入层
-│   ├── loongair_client.py    # 长龙官方核心接口客户端 (手机短信直登与资产解析)
-│   ├── seccard_client.py     # 官方查票与日历接口穿透客户端 (WAF 标准请求头与自动续期)
-│   ├── auto_patrol.py        # 自动化巡检守护进程 (重点航线慢速轮巡 / 全网 397 条定时普查)
+│   ├── db.py                 # SQLite3 WAL 模式连接池、CRUD、190+ 城市三字码与种子注入层
+│   ├── loongair_client.py    # 长龙官方核心接口客户端 (手机短信直登与多卡资产自愈解析)
+│   ├── seccard_client.py     # 官方查票、日历与航线验真客户端 (WAF 请求头与自动续期)
+│   ├── auto_patrol.py        # 自动化全网普查引擎 (受控并发 + 停飞航线双重核验自动清理)
 │   ├── scheduler.py          # 定时调度核心模块
 │   └── server.py             # 前后端一体化 HTTP 托管服务 (端口 3000)
 ├── frontend/                 # Vue 3 + Vite 单页应用工程
 │   ├── dist/                 # 固化生产编译产物 (供 Python 直接高并发分发)
 │   ├── src/
-│   │   ├── api/              # API 接口通信模块 (auth.js, flights.js, patrol.js)
+│   │   ├── api/              # API 接口通信模块 (auth.js, flights.js, patrol.js, routes.js, system.js)
 │   │   ├── assets/           # 统一设计系统 main.css 与高清实机截图
 │   │   │   ├── table-view.png # 航线探索大盘列表截图
 │   │   │   └── map-view.png   # 全屏暗黑航网地图截图
 │   │   ├── components/       # 业务组件
-│   │   │   ├── AppHeader.vue         # 顶部导航、GitHub 链接、身份胶囊与配置入口
+│   │   │   ├── AppHeader.vue         # 精简顶栏 (会员 / 航线管理 / GitHub，全端适配)
 │   │   │   ├── AuthModal.vue         # 手机验证码直登、网易易盾安全滑块、清空凭据确认
-│   │   │   ├── RouteFilterBar.vue    # 出发/目的地级联、互换、排序 (Sticky 吸顶)
+│   │   │   ├── RouteFilterBar.vue    # 出发/目的地级联、互换、排序与右侧全网普查入口 (Sticky 吸顶)
+│   │   │   ├── RouteManageModal.vue  # 长龙航线库管理弹窗 (el-select 拼音检索 + 官方验真入库)
+│   │   │   ├── GrabPromoFloat.vue    # 右下角 / 移动端竖排桌面版下载引导浮窗
 │   │   │   ├── RouteCard.vue         # 航线卡片 (时刻跨度、日期胶囊、纯粹接驳按钮)
 │   │   │   ├── SeatPopover.vue       # 就地轻量微气泡 (抗塌缩平稳蒙层、智能悬停保活)
 │   │   │   ├── RouteDetailDrawer.vue # 60天日期流、落地周边游与高铁接驳
-│   │   │   ├── PatrolModal.vue       # 表格化重点监控配置、轮巡间隔调节、隔离进度条
-│   │   │   ├── FullPatrolProgress.vue# 全网 397 条直飞普查动态雷达仪表盘大图
+│   │   │   ├── FullPatrolProgress.vue# 全网 397+ 条直飞普查动态雷达仪表盘大图
 │   │   │   ├── FlightMap.vue         # 原生矢量 SVG 航网漫游、两档纯净色阶与一键全屏
 │   │   │   ├── AppDialog.vue         # 替换浏览器原生 alert/confirm 的现代高质感模态框
 │   │   │   └── UpdateModal.vue       # 软件检查更新与版本发布模态框
 │   │   ├── data/             # 元数据与纯矢量 SVG 图标集 (icons.js, city-meta.js)
-│   │   ├── App.vue           # 根组件 (含右下角常驻微雷达卡片)
+│   │   ├── App.vue           # 根组件 (含左下角常驻微雷达卡片)
 │   │   └── main.js           # Vue 入口脚本
 │   ├── index.html            # Vite 现代 HTML 入口
 │   ├── package.json          # 前端依赖配置
