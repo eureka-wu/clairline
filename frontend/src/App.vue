@@ -27,8 +27,11 @@
           :available-count="filteredAvailableCount"
           :total-count="filteredTotalCount"
           :routes="availableRoutes"
+          :auth-status="authStatus"
+          :patrol-state="patrolState"
           @swap-failed="showToast"
           @reset="handleResetFilter"
+          @open-full-patrol="handleHeaderFullPatrol"
         />
 
         <!-- 航线卡片列表 -->
@@ -222,6 +225,9 @@
       @close="handleDialogClose"
     />
 
+    <!-- 网页端右下角抢票桌面版悬浮入口（移动端贴右竖排显示） -->
+    <GrabPromoFloat />
+
     <!-- 悬浮 Toast 轻提示 -->
     <div v-if="toast.visible" class="app-toast-box">
       <span>{{ toast.message }}</span>
@@ -242,6 +248,7 @@ import UpdateModal from './components/UpdateModal.vue';
 import FlightMap from './components/FlightMap.vue';
 import AppDialog from './components/AppDialog.vue';
 import FullPatrolProgress from './components/FullPatrolProgress.vue';
+import GrabPromoFloat from './components/GrabPromoFloat.vue';
 
 import { fetchAvailableRoutes, queryLiveFlights, refreshRouteCalendar } from './api/flights.js';
 import { fetchPatrolStatus, triggerPatrol } from './api/patrol.js';
@@ -1109,7 +1116,7 @@ onMounted(async () => {
 .mini-patrol-widget {
   position: fixed;
   bottom: 24px;
-  right: 24px;
+  left: 24px;
   z-index: 9999;
   background: rgba(255, 255, 255, 0.95);
   backdrop-filter: blur(14px);

@@ -355,6 +355,8 @@ body.is-map-fullscreen .map-explorer-wrapper {
   .filter-main-row {
     display: flex;
     align-items: center;
+    justify-content: space-between;
+    width: 100%;
     gap: 12px;
   }
 
