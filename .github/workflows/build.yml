@@ -182,16 +182,10 @@ jobs:
         run: |
           TAG="${{ steps.vars.outputs.tag }}"
           TITLE="${{ steps.vars.outputs.rel_title }}"
-          PRE_FLAG=""
-          if [[ "${{ steps.vars.outputs.is_grab }}" == "true" ]]; then
-            PRE_FLAG="--prerelease"
-          else
-            PRE_FLAG="--prerelease=false"
-          fi
           if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release edit "$TAG" --draft=false --title "$TITLE" --notes-file docs/RELEASE_NOTES.md $PRE_FLAG
+            gh release edit "$TAG" --draft=false --prerelease=false --latest --title "$TITLE" --notes-file docs/RELEASE_NOTES.md
           else
-            gh release create "$TAG" --title "$TITLE" --notes-file docs/RELEASE_NOTES.md $PRE_FLAG
+            gh release create "$TAG" --prerelease=false --latest --title "$TITLE" --notes-file docs/RELEASE_NOTES.md
           fi
           for f in release_assets/LoongAirHelper-Windows-EXE/*.exe release_assets/LoongAirHelper-macOS-AppleSilicon-DMG/*.dmg; do
             [ -f "$f" ] || continue
