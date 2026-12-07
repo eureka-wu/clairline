@@ -103,6 +103,29 @@
           <span class="btn-label-text">{{ headerLabel }}</span>
         </button>
 
+        <!-- 2.5 航线管理按钮（公开可见，浏览免登录，增删需登录官方验真） -->
+        <button
+          type="button"
+          class="header-pill-btn route-manage-pill"
+          @click="$emit('open-routes')"
+          title="查看全国已收录长龙航线、收录规则，并支持官方接口验真添加新航线"
+        >
+          <span class="btn-icon-wrap icon-slate" v-html="ICONS.plane"></span>
+          <span class="btn-label-text">航线管理</span>
+        </button>
+
+        <!-- 3. 在线网页端查票轻入口（与网页版「查看抢票版本」镜像对称） -->
+        <a
+          href="https://cl.nilook.com/"
+          target="_blank"
+          rel="noopener noreferrer"
+          class="header-pill-btn web-edition-pill"
+          title="访问在线网页端 (cl.nilook.com) · 手机/电脑浏览器随时免安装查大盘"
+        >
+          <span class="btn-icon-wrap icon-cyan" v-html="ICONS.globe"></span>
+          <span class="btn-label-text web-edition-text">网页端</span>
+        </a>
+
         <!-- 4. GitHub 官方开源仓库链接 -->
         <a 
           href="https://github.com/eureka-wu/clairline" 
@@ -147,7 +170,7 @@ const props = defineProps({
   }
 });
 
-defineEmits(['update:currentTab', 'open-patrol', 'open-full-patrol', 'open-auth', 'open-update']);
+defineEmits(['update:currentTab', 'open-patrol', 'open-full-patrol', 'open-routes', 'open-auth', 'open-update']);
 
 const fullPatrolLabel = computed(() => {
   if (props.patrolState?.running && props.patrolState?.mode === 'all') {
@@ -355,6 +378,23 @@ const headerLabel = computed(() => {
   color: #1e293b;
 }
 
+.icon-amber {
+  color: #0284c7;
+}
+
+.web-edition-pill {
+  background: linear-gradient(135deg, #f0f9ff 0%, #e0f2fe 100%);
+  border-color: #7dd3fc;
+}
+.web-edition-pill:hover {
+  background: linear-gradient(135deg, #e0f2fe 0%, #bae6fd 100%);
+  border-color: #38bdf8;
+}
+.web-edition-text {
+  color: #0369a1 !important;
+  font-weight: 700 !important;
+}
+
 /* 统一文字基线与字体 */
 .btn-label-text {
   font-size: 0.76rem;
@@ -541,9 +581,14 @@ const headerLabel = computed(() => {
     display: none !important;
   }
 
-  /* 巡检胶囊在小屏仅保留雷达图标 */
-  .patrol-pill .btn-label-text {
+  /* 巡检与航线管理胶囊在小屏仅保留图标 */
+  .patrol-pill .btn-label-text,
+  .route-manage-pill .btn-label-text {
     display: none !important;
+  }
+
+  .web-edition-pill .btn-label-text {
+    font-size: 0.7rem !important;
   }
 }
 </style>

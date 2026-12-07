@@ -665,6 +665,23 @@ class AppHandler(http.server.SimpleHTTPRequestHandler):
             self.send_json(dto)
             return
 
+        elif path == "/api/routes/manage":
+            # 公开只读接口：所有人均可查看已收录航线、城市目录与收录规则
+            kw = qs.get("q", [""])[0]
+            routes = db.list_managed_routes(kw)
+            custom_cnt = sum(1 for r in routes if r.get("source") == "custom")
+            seed_cnt = len(routes) - custom_cnt
+            cities = db.get_supported_cities_catalog()
+            self.send_json({
+                "ok": True,
+                "total": len(routes),
+                "customCount": custom_cnt,
+                "seedCount": seed_cnt,
+                "routes": routes,
+                "cities": cities,
+            })
+            return
+
         elif path in ("/api/patrol/config", "/api/patrol/times", "/api/patrol/switches", "/api/patrol/logs"):
             user, _ = get_current_user_from_request(self)
             if not user or not user.get("token"):
@@ -1072,6 +1089,117 @@ class AppHandler(http.server.SimpleHTTPRequestHandler):
                 self.send_json({"ok": False, "error": "缺少 from / to 参数"}, 400)
             return
 
+        elif path == "/api/routes/add":
+            # 需登录会员凭据：实时调用长龙官方接口校验航线真实存在后才允许入库
+            user, _ = get_current_user_from_request(self)
+            if not user or not user.get("token"):
+                self.send_json({"ok": False, "error": "添加航线需先登录长龙会员账号（用于实时向长龙官方验真该航线是否存在）！", "needLogin": True}, 401)
+                return
+            raw_from = str(body.get("fromCity") or body.get("from") or "").strip()
+            raw_to = str(body.get("toCity") or body.get("to") or "").strip()
+            raw_from_iata = str(body.get("fromIata") or "").strip().upper()
+            raw_to_iata = str(body.get("toIata") or "").strip().upper()
+            include_return = bool(body.get("includeReturn", False))
+
+            if not raw_from or not raw_to:
+                self.send_json({"ok": False, "error": "出发城市与目的城市不能为空"}, 400)
+                return
+
+            frm_city, frm_iata = db.resolve_city_iata(raw_from, raw_from_iata)
+            to_city, to_iata = db.resolve_city_iata(raw_to, raw_to_iata)
+            if not frm_iata or len(frm_iata) != 3:
+                self.send_json({"ok": False, "error": f"未自动识别出发城市【{frm_city}】的机场三字码，请手动填写 3 位大写字母三字码（如 HGH）"}, 400)
+                return
+            if not to_iata or len(to_iata) != 3:
+                self.send_json({"ok": False, "error": f"未自动识别目的城市【{to_city}】的机场三字码，请手动填写 3 位大写字母三字码（如 XMN）"}, 400)
+                return
+            if frm_city == to_city or frm_iata == to_iata:
+                self.send_json({"ok": False, "error": "出发城市与目的城市不能相同"}, 400)
+                return
+
+            try:
+                user_client = create_user_client(user)
+                if not user_client:
+                    self.send_json({"ok": False, "error": "当前登录凭据不可用，请重新登录长龙会员账号", "needLogin": True}, 401)
+                    return
+
+                v_go = user_client.verify_route_exists(frm_city, to_city, from_iata=frm_iata, to_iata=to_iata)
+                if not v_go.get("exists"):
+                    self.send_json({"ok": False, "error": v_go.get("error") or f"查询失败：长龙官方未查到【{frm_city} ➔ {to_city}】有效航线"}, 400)
+                    return
+
+                add_go = db.add_custom_flight_route(
+                    frm_city, to_city, frm_iata, to_iata,
+                    flights=v_go.get("flights") or [],
+                    source="custom"
+                )
+                if v_go.get("calendarMap"):
+                    db.save_route_calendar(frm_city, to_city, v_go["calendarMap"])
+
+                added_routes = [{
+                    "from": frm_city,
+                    "to": to_city,
+                    "fromIata": frm_iata,
+                    "toIata": to_iata,
+                    "availableDaysCount": len(v_go.get("availableDates") or []),
+                    "activeDays": v_go.get("activeDays", 0),
+                    "existed": add_go.get("existed", False),
+                }]
+                return_note = ""
+                if include_return:
+                    try:
+                        v_ret = user_client.verify_route_exists(to_city, frm_city, from_iata=to_iata, to_iata=frm_iata)
+                        if v_ret.get("exists"):
+                            add_ret = db.add_custom_flight_route(
+                                to_city, frm_city, to_iata, frm_iata,
+                                flights=v_ret.get("flights") or [],
+                                source="custom"
+                            )
+                            if v_ret.get("calendarMap"):
+                                db.save_route_calendar(to_city, frm_city, v_ret["calendarMap"])
+                            added_routes.append({
+                                "from": to_city,
+                                "to": frm_city,
+                                "fromIata": to_iata,
+                                "toIata": frm_iata,
+                                "availableDaysCount": len(v_ret.get("availableDates") or []),
+                                "activeDays": v_ret.get("activeDays", 0),
+                                "existed": add_ret.get("existed", False),
+                            })
+                            return_note = f"；返程【{to_city} ➔ {frm_city}】亦已验真入库（{len(v_ret.get('availableDates') or [])} 天可兑）"
+                        else:
+                            return_note = f"；但返程【{to_city} ➔ {frm_city}】未查到长龙官方航线，未添加返程"
+                    except Exception as re_ex:
+                        return_note = f"；返程校验未通过({re_ex})"
+
+                msg = f"校验通过！已收录【{frm_city}({frm_iata}) ➔ {to_city}({to_iata})】（近期 {len(v_go.get('availableDates') or [])} 天有票 / {v_go.get('activeDays', 0)} 天有排班）{return_note}"
+                self.send_json({"ok": True, "message": msg, "added": added_routes})
+            except Exception as e:
+                err_msg = str(e)
+                if "100001" in err_msg or "过期" in err_msg or "未登录" in err_msg:
+                    self.send_json({"ok": False, "error": err_msg, "authExpired": True}, 401)
+                else:
+                    self.send_json({"ok": False, "error": f"长龙官方航线校验失败：{err_msg}"}, 400)
+            return
+
+        elif path == "/api/routes/delete":
+            user, _ = get_current_user_from_request(self)
+            if not user or not user.get("token"):
+                self.send_json({"ok": False, "error": "删除航线需先登录长龙会员账号！", "needLogin": True}, 401)
+                return
+            frm = str(body.get("from") or body.get("fromCity") or "").strip()
+            to = str(body.get("to") or body.get("toCity") or "").strip()
+            if not frm or not to:
+                self.send_json({"ok": False, "error": "缺少出发或目的城市参数"}, 400)
+                return
+            res = db.delete_flight_route(frm, to)
+            self.send_json({
+                "ok": True,
+                "deleted": res.get("deleted", 0),
+                "message": f"已删除航线【{frm} ➔ {to}】并同步清理对应日历缓存"
+            })
+            return
+
         elif path == "/api/auth/reset":
             user, token = get_current_user_from_request(self)
             res = reset_user_auth(user, token)
@@ -1156,6 +1284,20 @@ class AppHandler(http.server.SimpleHTTPRequestHandler):
                 return
             success = scheduler.remove_task(task_id)
             self.send_json({"ok": success})
+            return
+
+        elif path == "/api/routes/manage":
+            user, _ = get_current_user_from_request(self)
+            if not user or not user.get("token"):
+                self.send_json({"ok": False, "error": "删除航线需先登录长龙会员账号！", "needLogin": True}, 401)
+                return
+            frm = qs.get("from", [""])[0].strip()
+            to = qs.get("to", [""])[0].strip()
+            if not frm or not to:
+                self.send_json({"ok": False, "error": "缺少 from 或 to 参数"}, 400)
+                return
+            res = db.delete_flight_route(frm, to)
+            self.send_json({"ok": True, "deleted": res.get("deleted", 0), "message": f"已删除航线【{frm} ➔ {to}】"})
             return
 
         self.send_json({"ok": False, "error": f"404 Not Found: {path}"}, 404)

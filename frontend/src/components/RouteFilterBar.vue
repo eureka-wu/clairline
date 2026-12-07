@@ -13,8 +13,8 @@
           class="custom-el-select city-select-el"
           @change="onOriginChange"
         >
-          <el-option label="全部出发地 (全国 71 城)" value="全部">
-            <span style="font-weight:800; color:#0284c7;">全部出发地 (全国 71 城)</span>
+          <el-option :label="`全部出发地 (全国 ${allOriginCities.length} 城)`" value="全部">
+            <span style="font-weight:800; color:#0284c7;">全部出发地 (全国 {{ allOriginCities.length }} 城)</span>
           </el-option>
           <el-option
             v-for="c in filteredOrigins"
@@ -161,6 +161,10 @@ const props = defineProps({
   totalCount: {
     type: Number,
     default: 0
+  },
+  routes: {
+    type: Array,
+    default: () => []
   }
 });
 
@@ -195,11 +199,26 @@ function setSort(type) {
 const originQuery = ref('');
 const destQuery = ref('');
 
-// 所有可出发城市列表 (按直达航线数量由多到少排序，常用城市居前)
+// 动态航网直飞映射：优先使用后端数据库实时航线（支持新增/删除航线即时生效），空数据时兜底静态 DIRECT_MAP
+const dynamicDirectMap = computed(() => {
+  if (Array.isArray(props.routes) && props.routes.length > 0) {
+    const m = {};
+    for (const r of props.routes) {
+      if (!r?.from || !r?.to) continue;
+      if (!m[r.from]) m[r.from] = [];
+      if (!m[r.from].includes(r.to)) m[r.from].push(r.to);
+    }
+    return m;
+  }
+  return DIRECT_MAP;
+});
+
+// 所有可出发城市列表 (按直达航线数量由多到少排序，兼容数据库新增的新城市)
 const allOriginCities = computed(() => {
-  return Object.keys(CITY_METADATA)
-    .filter(c => (DIRECT_MAP[c] || []).length > 0)
-    .sort((a, b) => (DIRECT_MAP[b] || []).length - (DIRECT_MAP[a] || []).length);
+  const map = dynamicDirectMap.value;
+  return Object.keys(map)
+    .filter(c => (map[c] || []).length > 0)
+    .sort((a, b) => (map[b] || []).length - (map[a] || []).length);
 });
 
 // 支持拼音/中文/省份搜索的出发城市
@@ -216,10 +235,15 @@ const filteredOrigins = computed(() => {
 
 // 当前出发地可直达的目的地列表 (严格级联)
 const availableDests = computed(() => {
+  const map = dynamicDirectMap.value;
   if (props.origin === '全部') {
-    return Object.keys(CITY_METADATA).filter(c => (DIRECT_MAP[c] || []).length > 0);
+    const destSet = new Set();
+    for (const list of Object.values(map)) {
+      for (const d of list) destSet.add(d);
+    }
+    return Array.from(destSet);
   }
-  return DIRECT_MAP[props.origin] || [];
+  return map[props.origin] || [];
 });
 
 // 支持拼音搜索的目的地
@@ -244,7 +268,8 @@ function filterDestMethod(query) {
 
 function onOriginChange(newOrigin) {
   emit('update:origin', newOrigin);
-  const nextDests = (newOrigin === '全部') ? Object.keys(CITY_METADATA) : (DIRECT_MAP[newOrigin] || []);
+  const map = dynamicDirectMap.value;
+  const nextDests = (newOrigin === '全部') ? availableDests.value : (map[newOrigin] || []);
   if (!nextDests.includes(props.destination)) {
     emit('update:destination', '全部');
   }
@@ -260,7 +285,7 @@ function swapCity() {
 
   // 互换
   emit('update:origin', oldDest);
-  const canFlyBack = (DIRECT_MAP[oldDest] || []).includes(oldOrigin);
+  const canFlyBack = (dynamicDirectMap.value[oldDest] || []).includes(oldOrigin);
   emit('update:destination', canFlyBack ? oldOrigin : '全部');
 }
 </script>

@@ -9,6 +9,7 @@
       :update-info="updateInfo"
       @open-patrol="handleOpenPatrol"
       @open-full-patrol="handleHeaderFullPatrol"
+      @open-routes="routeManageVisible = true"
       @open-auth="openAuthModal(false)"
       @open-update="openUpdateModal"
     />
@@ -27,6 +28,7 @@
           v-model:sortBy="sortBy"
           :available-count="filteredAvailableCount"
           :total-count="filteredTotalCount"
+          :routes="availableRoutes"
           @swap-failed="showToast"
           @reset="handleResetFilter"
         />
@@ -132,10 +134,20 @@
       :visible="patrolModalVisible"
       :patrol-state="patrolState"
       :sniper-state="sniperState"
+      :routes="availableRoutes"
       @close="patrolModalVisible = false"
       @triggered="handlePatrolTriggered"
       @expand-full="handleExpandFull"
       @saved="() => { startPatrolPolling(); }"
+    />
+
+    <!-- 长龙航线库管理模态框（公开浏览规则与航线，登录验真增删） -->
+    <RouteManageModal
+      :visible="routeManageVisible"
+      :auth-status="authStatus"
+      @close="routeManageVisible = false"
+      @updated="handleRoutesUpdated"
+      @open-auth="openAuthModal(false)"
     />
 
     <!-- 会员登录同步向导模态框 (网页内嵌入抓包与证书指引) -->
@@ -247,6 +259,7 @@ import RouteCard from './components/RouteCard.vue';
 import SeatPopover from './components/SeatPopover.vue';
 import RouteDetailDrawer from './components/RouteDetailDrawer.vue';
 import PatrolModal from './components/PatrolModal.vue';
+import RouteManageModal from './components/RouteManageModal.vue';
 import AuthModal from './components/AuthModal.vue';
 import UpdateModal from './components/UpdateModal.vue';
 import FlightMap from './components/FlightMap.vue';
@@ -496,6 +509,7 @@ function startPatrolPolling() {
 const drawerVisible = ref(false);
 const selectedRoute = ref({});
 const patrolModalVisible = ref(false);
+const routeManageVisible = ref(false);
 const authModalVisible = ref(false);
 const autoStartCaptureOnOpen = ref(false);
 const updateModalVisible = ref(false);
@@ -728,6 +742,11 @@ function handleOpenPatrol() {
     return;
   }
   patrolModalVisible.value = true;
+}
+
+async function handleRoutesUpdated() {
+  await initData();
+  showToast('航线库与大盘数据已实时更新！');
 }
 
 function handleExpandFull() {
