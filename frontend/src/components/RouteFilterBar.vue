@@ -64,6 +64,22 @@
           </el-option>
         </el-select>
       </div>
+        <!-- 桌面端：全网普查一级入口（仅登录后显示，紧贴筛选栏第一行最右侧） -->
+        <button
+          v-if="authStatus?.is_logged_in"
+          type="button"
+          class="btn-filter-patrol hide-on-mobile"
+          :class="{ 'is-patrolling': patrolState?.running }"
+          title="一键扫描全国直飞航线未来 30 天放票日历"
+          @click="$emit('open-full-patrol')"
+        >
+          <span
+            class="filter-patrol-icon"
+            :class="{ 'spin-icon': patrolState?.running }"
+            v-html="ICONS.radar"
+          ></span>
+          <span class="filter-patrol-text">{{ fullPatrolLabel }}</span>
+        </button>
     </div>
 
     <!-- 辅助控制区 (有票开关 + 排序药丸) -->
@@ -127,6 +143,23 @@
           <span class="tip-icon">💡</span>
           <span>点击卡片出行日可查验具体班次机位余票</span>
         </div>
+
+        <!-- 移动端专属：紧凑全网普查入口（仅登录后显示，置于第二行最右侧不增高） -->
+        <button
+          v-if="authStatus?.is_logged_in"
+          type="button"
+          class="btn-filter-patrol-mobile show-on-mobile"
+          :class="{ 'is-patrolling': patrolState?.running }"
+          title="一键扫描全国直飞航线未来 30 天放票日历"
+          @click="$emit('open-full-patrol')"
+        >
+          <span
+            class="filter-patrol-icon"
+            :class="{ 'spin-icon': patrolState?.running }"
+            v-html="ICONS.radar"
+          ></span>
+          <span>{{ mobilePatrolLabel }}</span>
+        </button>
       </div>
     </div>
   </div>
@@ -136,6 +169,7 @@
 import { ref, computed } from 'vue';
 import { CITY_METADATA } from '../data/city-meta.js';
 import { DIRECT_MAP } from '../data/routes-network.js';
+import { ICONS } from '../data/icons.js';
 
 const props = defineProps({
   origin: {
@@ -165,6 +199,14 @@ const props = defineProps({
   routes: {
     type: Array,
     default: () => []
+  },
+  authStatus: {
+    type: Object,
+    default: () => ({ is_logged_in: false })
+  },
+  patrolState: {
+    type: Object,
+    default: () => ({ running: false, completed: 0, total: 0, percent: 0 })
   }
 });
 
@@ -175,8 +217,27 @@ const emit = defineEmits([
   'update:sortBy',
   'update:sort-by',
   'swap-failed',
-  'reset'
+  'reset',
+  'open-full-patrol'
 ]);
+
+const fullPatrolLabel = computed(() => {
+  if (props.patrolState?.running) {
+    const { completed, total, percent } = props.patrolState;
+    const safeTotal = total > 0 ? total : 397;
+    const pct = percent !== undefined && percent !== null ? ` (${percent}%)` : '';
+    return `普查中 ${completed}/${safeTotal}${pct}`;
+  }
+  return '全网普查';
+});
+
+const mobilePatrolLabel = computed(() => {
+  if (props.patrolState?.running) {
+    const pct = props.patrolState.percent;
+    return pct !== undefined && pct !== null ? `${pct}%` : '普查中';
+  }
+  return '普查';
+});
 
 const isModified = computed(() => {
   return props.origin !== '杭州' || props.destination !== '全部';
@@ -299,5 +360,110 @@ function swapCity() {
 
 :deep(.custom-el-select .el-select__wrapper.is-focused) {
   box-shadow: 0 0 0 1.5px var(--accent-cyan) inset !important;
+}
+
+/* 桌面端筛选栏右侧：全网普查按钮 */
+.btn-filter-patrol {
+  margin-left: auto;
+  height: 36px;
+  padding: 0 14px;
+  border-radius: var(--radius-md);
+  border: 1px solid #bae6fd;
+  background: linear-gradient(135deg, #f0f9ff 0%, #e0f2fe 100%);
+  color: #0369a1;
+  font-size: 0.82rem;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+  white-space: nowrap;
+  flex-shrink: 0;
+  transition: all 0.18s ease;
+  box-shadow: 0 1px 3px rgba(2, 132, 199, 0.08);
+}
+
+.btn-filter-patrol:hover {
+  background: linear-gradient(135deg, #e0f2fe 0%, #bae6fd 100%);
+  border-color: #7dd3fc;
+  transform: translateY(-1px);
+  box-shadow: 0 4px 10px rgba(2, 132, 199, 0.16);
+}
+
+.btn-filter-patrol:active {
+  transform: translateY(0);
+}
+
+.btn-filter-patrol.is-patrolling,
+.btn-filter-patrol-mobile.is-patrolling {
+  border-color: #86efac;
+  background: linear-gradient(135deg, #f0fdf4 0%, #dcfce7 100%);
+  color: #166534;
+}
+
+.filter-patrol-icon {
+  width: 14px;
+  height: 14px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: #0284c7;
+  flex-shrink: 0;
+}
+
+.btn-filter-patrol.is-patrolling .filter-patrol-icon,
+.btn-filter-patrol-mobile.is-patrolling .filter-patrol-icon {
+  color: #16a34a;
+}
+
+.filter-patrol-icon :deep(svg) {
+  width: 14px;
+  height: 14px;
+  display: block;
+}
+
+.spin-icon {
+  animation: filterRadarSpin 1.2s linear infinite;
+  transform-origin: center center;
+}
+
+@keyframes filterRadarSpin {
+  100% { transform: rotate(360deg); }
+}
+
+.show-on-mobile {
+  display: none;
+}
+
+@media (max-width: 768px) {
+  .show-on-mobile {
+    display: inline-flex;
+  }
+
+  .btn-filter-patrol-mobile {
+    height: 26px;
+    padding: 0 8px;
+    border-radius: 6px;
+    border: 1px solid #bae6fd;
+    background: #f0f9ff;
+    color: #0369a1;
+    font-size: 0.72rem;
+    font-weight: 700;
+    align-items: center;
+    gap: 4px;
+    cursor: pointer;
+    white-space: nowrap;
+    flex-shrink: 0;
+  }
+
+  .btn-filter-patrol-mobile .filter-patrol-icon {
+    width: 12px;
+    height: 12px;
+  }
+
+  .btn-filter-patrol-mobile .filter-patrol-icon :deep(svg) {
+    width: 12px;
+    height: 12px;
+  }
 }
 </style>

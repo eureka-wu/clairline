@@ -4,8 +4,10 @@
     <AppHeader 
       v-model:currentTab="currentTab"
       :patrol-state="patrolState"
+      :sniper-state="sniperState"
       :auth-status="authStatus"
       :update-info="updateInfo"
+      @open-patrol="handleOpenPatrol"
       @open-full-patrol="handleHeaderFullPatrol"
       @open-routes="routeManageVisible = true"
       @open-auth="openAuthModal(false)"
@@ -27,8 +29,11 @@
           :available-count="filteredAvailableCount"
           :total-count="filteredTotalCount"
           :routes="availableRoutes"
+          :auth-status="authStatus"
+          :patrol-state="patrolState"
           @swap-failed="showToast"
           @reset="handleResetFilter"
+          @open-full-patrol="handleHeaderFullPatrol"
         />
 
         <!-- 航线卡片列表 -->
@@ -105,6 +110,14 @@
       @refresh="handlePopoverRefresh"
       @popover-enter="handlePopoverEnter"
       @popover-leave="handlePopoverLeave"
+      @order-locked="handleGlobalOrderLocked"
+    />
+
+    <!-- 锁单支付二维码模态框 (全局扫码付) -->
+    <PayQrModal 
+      :visible="showGlobalPayModal"
+      :order="globalPayingOrder"
+      @close="showGlobalPayModal = false"
     />
 
     <!-- 航线详情与接驳规划抽屉 -->
@@ -117,6 +130,18 @@
       @hover-date="handleDateHover"
       @leave-date="handleDateLeave"
       @refresh-calendar="handleRefreshCalendar"
+    />
+
+    <!-- 航线监控与全网普查模态框 -->
+    <PatrolModal 
+      :visible="patrolModalVisible"
+      :patrol-state="patrolState"
+      :sniper-state="sniperState"
+      :routes="availableRoutes"
+      @close="patrolModalVisible = false"
+      @triggered="handlePatrolTriggered"
+      @expand-full="handleExpandFull"
+      @saved="() => { startPatrolPolling(); }"
     />
 
     <!-- 长龙航线库管理模态框（公开浏览规则与航线，登录验真增删） -->
@@ -154,7 +179,7 @@
           <div class="first-guide-title">首次同步全网放票大盘</div>
           <div class="first-guide-desc">
             当前本地暂无放票日历数据，建议先执行一次全网普查点亮全国可兑航线；
-            扫描支持后台静默运行，不影响继续浏览航线或地图。
+            扫描支持后台静默运行，不影响浏览或配置监控。
           </div>
           <div class="first-guide-actions">
             <button type="button" class="first-guide-btn-cancel" @click="dismissFirstPatrolGuide">稍后再说</button>
@@ -190,7 +215,7 @@
           </div>
           <div class="mini-widget-body">
             <div class="mini-widget-top">
-              <span class="mini-badge-mode">全网普查中</span>
+              <span class="mini-badge-mode">{{ patrolState.mode === 'all' ? '全网普查中' : '重点巡检中' }}</span>
               <span class="mini-percent">{{ patrolState.percent || 0 }}%</span>
             </div>
             <div class="mini-route-info">
@@ -236,15 +261,17 @@ import RouteFilterBar from './components/RouteFilterBar.vue';
 import RouteCard from './components/RouteCard.vue';
 import SeatPopover from './components/SeatPopover.vue';
 import RouteDetailDrawer from './components/RouteDetailDrawer.vue';
+import PatrolModal from './components/PatrolModal.vue';
 import RouteManageModal from './components/RouteManageModal.vue';
 import AuthModal from './components/AuthModal.vue';
 import UpdateModal from './components/UpdateModal.vue';
 import FlightMap from './components/FlightMap.vue';
 import AppDialog from './components/AppDialog.vue';
 import FullPatrolProgress from './components/FullPatrolProgress.vue';
+import PayQrModal from './components/PayQrModal.vue';
 
 import { fetchAvailableRoutes, queryLiveFlights, refreshRouteCalendar } from './api/flights.js';
-import { fetchPatrolStatus, triggerPatrol } from './api/patrol.js';
+import { fetchPatrolHotRoutes, fetchPatrolStatus, triggerPatrol } from './api/patrol.js';
 import { fetchAuthStatus } from './api/auth.js';
 import { checkSystemUpdate } from './api/system.js';
 import { DIRECT_MAP } from './data/routes-network.js';
@@ -298,6 +325,7 @@ const availableRoutes = ref(getInitialRoutes());
 const isInitialLoading = ref(availableRoutes.value.length === 0);
 const seatCache = ref({});
 const summary = ref({});
+const patrolCount = ref(30);
 
 // 航线监控实时状态
 const patrolState = ref({
@@ -308,6 +336,15 @@ const patrolState = ref({
   percent: 0,
   current_route: ''
 });
+const sniperState = ref({
+  running: false,
+  enabled: false,
+  interval_seconds: 5,
+  total_checks: 0,
+  last_summary: '',
+  last_locked_order: null
+});
+let lastAutoPopupOrderId = '';
 // 全网普查动态全屏进度条模态框
 const fullPatrolVisible = ref(false);
 // 首次空大盘轻引导弹窗
@@ -377,6 +414,16 @@ function handleDialogClose() {
   appDialog.value.visible = false;
 }
 
+// 锁单扫码支付模态框状态
+const showGlobalPayModal = ref(false);
+const globalPayingOrder = ref({});
+
+function handleGlobalOrderLocked(order) {
+  globalPayingOrder.value = order;
+  showGlobalPayModal.value = true;
+  showToast('机位已成功锁定，请扫码支付机建费！');
+}
+
 // 挂载到全局 window，供 AuthModal / PatrolModal 随时调起原生质感弹窗与确认框
 if (typeof window !== 'undefined') {
   window.$dialog = showAppDialog;
@@ -398,17 +445,36 @@ const formatMiniCurrentRoute = computed(() => {
 async function checkPatrolStatus() {
   try {
     const res = await fetchPatrolStatus();
+    if (res?.sniper) {
+      sniperState.value = res.sniper;
+      const lockedOrd = res.sniper.last_locked_order;
+      if (lockedOrd && lockedOrd.orderId && lockedOrd.orderId !== lastAutoPopupOrderId) {
+        if (lastAutoPopupOrderId !== '') {
+          lastAutoPopupOrderId = lockedOrd.orderId;
+          globalPayingOrder.value = lockedOrd;
+          showGlobalPayModal.value = true;
+          showToast(`🎉 秒级监控已成功占座 ${lockedOrd.flightNum}！请扫码支付`);
+          initData();
+        } else {
+          lastAutoPopupOrderId = lockedOrd.orderId;
+        }
+      } else if (lastAutoPopupOrderId === '') {
+        lastAutoPopupOrderId = lockedOrd?.orderId || '__none__';
+      }
+    }
     if (res?.state) {
       const wasRunning = patrolState.value.running;
       patrolState.value = res.state;
-      if (res.state.running) {
+      const keepPolling = res.state.running || res.sniper?.running || res.sniper?.enabled;
+      if (keepPolling) {
         if (!patrolPollTimer) {
-          patrolPollTimer = setInterval(checkPatrolStatus, 1000);
+          patrolPollTimer = setInterval(checkPatrolStatus, 1500);
         }
-        // 后台普查期间每 4 秒静默增量刷新一次大盘航线，让用户看到新查出来的航线
-        incrementalTick++;
-        if (incrementalTick % 4 === 0) {
-          initData();
+        if (res.state.running) {
+          incrementalTick++;
+          if (incrementalTick % 3 === 0) {
+            initData();
+          }
         }
       } else {
         incrementalTick = 0;
@@ -445,6 +511,7 @@ function startPatrolPolling() {
 // 模态框与抽屉
 const drawerVisible = ref(false);
 const selectedRoute = ref({});
+const patrolModalVisible = ref(false);
 const routeManageVisible = ref(false);
 const authModalVisible = ref(false);
 const autoStartCaptureOnOpen = ref(false);
@@ -585,7 +652,7 @@ async function startFullPatrol() {
     } else if (res?.error && !res.error.includes('已有巡检')) {
       patrolState.value.running = false;
       fullPatrolVisible.value = false;
-      if (patrolPollTimer) {
+      if (patrolPollTimer && !(sniperState.value.running || sniperState.value.enabled)) {
         clearInterval(patrolPollTimer);
         patrolPollTimer = null;
       }
@@ -594,7 +661,7 @@ async function startFullPatrol() {
   } catch (err) {
     patrolState.value.running = false;
     fullPatrolVisible.value = false;
-    if (patrolPollTimer) {
+    if (patrolPollTimer && !(sniperState.value.running || sniperState.value.enabled)) {
       clearInterval(patrolPollTimer);
       patrolPollTimer = null;
     }
@@ -660,9 +727,37 @@ function handleFullPatrolCompleted() {
   initData();
 }
 
+function handlePatrolTriggered(mode = 'all') {
+  if (mode) {
+    patrolState.value.mode = mode;
+    patrolState.value.running = true;
+    if (mode === 'all') {
+      patrolState.value.total = patrolState.value.total > 0 ? patrolState.value.total : 397;
+    }
+  }
+  startPatrolPolling();
+  if (patrolState.value.mode === 'all') {
+    fullPatrolVisible.value = true;
+  }
+}
+
+function handleOpenPatrol() {
+  if (!authStatus.value?.is_logged_in) {
+    showToast('「航线监控与全网普查」需要使用会员账号凭证，请先登录！');
+    openAuthModal(false);
+    return;
+  }
+  patrolModalVisible.value = true;
+}
+
 async function handleRoutesUpdated() {
   await initData();
   showToast('航线库与大盘数据已实时更新！');
+}
+
+function handleExpandFull() {
+  patrolModalVisible.value = false;
+  fullPatrolVisible.value = true;
 }
 
 function handleMinimizePatrol() {
@@ -680,7 +775,9 @@ async function handleAuthSynced() {
   setTimeout(refreshAuthStatus, 600);
   setTimeout(refreshAuthStatus, 1500);
   await initData();
-  checkShowFirstPatrolGuide(true);
+  if (!sniperState.value?.active_count) {
+    checkShowFirstPatrolGuide(true);
+  }
 }
 
 // 就地微气泡状态与防抖定时器
@@ -829,6 +926,14 @@ async function initData() {
   } catch (err) {
     console.warn('获取大盘数据异常:', err);
   }
+
+  // 加载巡检数量
+  try {
+    if (authStatus.value?.is_logged_in) {
+      const pRes = await fetchPatrolHotRoutes();
+      if (pRes?.routes) patrolCount.value = pRes.routes.length;
+    }
+  } catch (e) {}
 }
 
 function cancelPopoverClose() {
@@ -1108,11 +1213,11 @@ onMounted(async () => {
   to { opacity: 1; transform: translate(-50%, 0); }
 }
 
-/* 右下角高质感悬浮微型雷达进度卡片 */
+/* 左下角高质感悬浮微型雷达进度卡片 */
 .mini-patrol-widget {
   position: fixed;
   bottom: 24px;
-  right: 24px;
+  left: 24px;
   z-index: 9999;
   background: rgba(255, 255, 255, 0.95);
   backdrop-filter: blur(14px);
