@@ -71,36 +71,21 @@
           <span class="btn-label-text login-text">手机验证码登录</span>
         </button>
 
-        <!-- 2. 独立全网普查一级入口 + 航线监控按钮 -->
+        <!-- 2. 独立全网普查一级入口（网页端精简移除重点监控，专注全网放票大盘） -->
         <button
           v-if="authStatus?.is_logged_in"
           type="button"
           class="header-pill-btn full-patrol-pill"
-          :class="{ 'is-patrolling': patrolState?.running && patrolState?.mode === 'all' }"
+          :class="{ 'is-patrolling': patrolState?.running }"
           @click="$emit('open-full-patrol')"
           title="一键扫描全国直飞航线未来 30 天放票日历"
         >
           <span
             class="btn-icon-wrap icon-cyan"
             v-html="ICONS.radar"
-            :class="{ 'spin-icon': patrolState?.running && patrolState?.mode === 'all' }"
+            :class="{ 'spin-icon': patrolState?.running }"
           ></span>
           <span class="btn-label-text">{{ fullPatrolLabel }}</span>
-        </button>
-
-        <button 
-          v-if="authStatus?.is_logged_in" type="button" 
-          class="header-pill-btn patrol-pill"
-          :class="{ 'is-patrolling': (patrolState?.running && patrolState?.mode !== 'all') || sniperState?.running }"
-          @click="$emit('open-patrol')"
-          title="航线秒级监控与Webhook通知"
-        >
-          <span 
-            class="btn-icon-wrap icon-slate" 
-            v-html="ICONS.radar" 
-            :class="{ 'spin-icon': (patrolState?.running && patrolState?.mode !== 'all') || sniperState?.running }"
-          ></span>
-          <span class="btn-label-text">{{ headerLabel }}</span>
         </button>
 
         <!-- 2.5 航线管理按钮（公开可见，浏览免登录，增删需登录官方验真） -->
@@ -114,19 +99,32 @@
           <span class="btn-label-text">航线管理</span>
         </button>
 
-        <!-- 3. 在线网页端查票轻入口（与网页版「查看抢票版本」镜像对称） -->
-        <a
-          href="https://cl.nilook.com/"
-          target="_blank"
-          rel="noopener noreferrer"
-          class="header-pill-btn web-edition-pill"
-          title="访问在线网页端 (cl.nilook.com) · 手机/电脑浏览器随时免安装查大盘"
+        <!-- 3. 查看独立抢票桌面专版引导按钮 -->
+        <button
+          type="button"
+          class="header-pill-btn grab-edition-pill"
+          @click="showGrabModal = true"
+          title="查看并下载长龙畅飞助手 · 本地极速抢票桌面版本"
         >
-          <span class="btn-icon-wrap icon-cyan" v-html="ICONS.globe"></span>
-          <span class="btn-label-text web-edition-text">网页端</span>
-        </a>
+          <span class="btn-icon-wrap icon-amber" v-html="ICONS.zap"></span>
+          <span class="btn-label-text grab-edition-text">查看抢票版本</span>
+        </button>
 
-        <!-- 4. GitHub 官方开源仓库链接 -->
+        <!-- 4. 版本与检查更新胶囊（支持随时点此检查夸克/GitHub新版本） -->
+        <button
+          type="button"
+          class="header-pill-btn version-pill"
+          :class="{ 'has-new-version': updateInfo?.has_update }"
+          @click="$emit('open-update')"
+          :title="updateInfo?.has_update ? `发现新版本 ${updateInfo.latest_version}，点击下载更新` : '点击检查夸克网盘 / GitHub 是否有新版本'"
+        >
+          <span class="btn-icon-wrap icon-tag" v-html="ICONS.tag"></span>
+          <span class="btn-label-text">
+            {{ updateInfo?.has_update ? `新版 ${updateInfo.latest_version}` : (updateInfo?.current_version || 'v2.1.12') }}
+          </span>
+        </button>
+
+        <!-- 5. GitHub 官方开源仓库链接 -->
         <a 
           href="https://github.com/eureka-wu/clairline" 
           target="_blank" 
@@ -139,11 +137,74 @@
         </a>
       </div>
     </div>
+
+    <!-- 独立抢票桌面版本说明与下载引导弹窗 (纯前端静态指引，主分支零抢票逻辑) -->
+    <Teleport to="body">
+      <div v-if="showGrabModal" class="grab-modal-overlay" @click.self="showGrabModal = false">
+        <div class="grab-modal-card">
+          <div class="grab-modal-head">
+            <div class="grab-head-left">
+              <span class="grab-head-badge" v-html="ICONS.zap"></span>
+              <div>
+                <div class="grab-head-title">长龙畅飞助手 · 极速抢票桌面版</div>
+                <div class="grab-head-sub">纯本地单机 · 免安装绿色运行</div>
+              </div>
+            </div>
+            <button type="button" class="grab-close-btn" @click="showGrabModal = false" v-html="ICONS.close"></button>
+          </div>
+
+          <div class="grab-feature-list">
+            <div class="grab-feature-item">
+              <span class="feat-icon" v-html="ICONS.clock"></span>
+              <div>
+                <div class="feat-title">10:00 滚动放票卡点</div>
+                <div class="feat-desc">未开闸零发包蹲守，到点准时冲刺</div>
+              </div>
+            </div>
+            <div class="grab-feature-item">
+              <span class="feat-icon" v-html="ICONS.zap"></span>
+              <div>
+                <div class="feat-title">跳过日历 · 0.2s 自动占座</div>
+                <div class="feat-desc">直查底层余票，命中自动锁单出码</div>
+              </div>
+            </div>
+            <div class="grab-feature-item">
+              <span class="feat-icon" v-html="ICONS.rocket"></span>
+              <div>
+                <div class="feat-title">多平台 Webhook 推送</div>
+                <div class="feat-desc">支持企微、飞书、钉钉、Bark 实时通知</div>
+              </div>
+            </div>
+            <div class="grab-feature-item">
+              <span class="feat-icon" v-html="ICONS.shield"></span>
+              <div>
+                <div class="feat-title">纯本地私有 · 防限流</div>
+                <div class="feat-desc">凭据仅存本地电脑，内置休眠与频控保护</div>
+              </div>
+            </div>
+          </div>
+
+          <div class="grab-modal-actions">
+            <a
+              href="https://pan.quark.cn/s/bb609cfbd1a8"
+              target="_blank"
+              rel="noopener noreferrer"
+              class="btn-quark-primary"
+            >
+              <span class="dl-icon" v-html="ICONS.rocket"></span>
+              <span>前往夸克网盘下载</span>
+            </a>
+
+            <div class="grab-platform-note">当前支持 Windows / macOS (M芯片) 电脑端</div>
+          </div>
+        </div>
+      </div>
+    </Teleport>
   </header>
 </template>
 
 <script setup>
-import { computed } from 'vue';
+import { ref, computed } from 'vue';
 import { ICONS } from '../data/icons.js';
 import loongAirLogo from '../assets/loongair-logo.png';
 
@@ -156,43 +217,28 @@ const props = defineProps({
     type: Object,
     default: () => ({ running: false, mode: 'idle', completed: 0, total: 0 })
   },
-  sniperState: {
-    type: Object,
-    default: () => ({ running: false, enabled: false, interval_seconds: 5, total_checks: 0 })
-  },
   authStatus: {
     type: Object,
     default: () => ({ is_logged_in: false, user_name: '', mobile: '', cert_installed: false })
   },
   updateInfo: {
     type: Object,
-    default: () => ({ has_update: false, current_version: 'v2.1.11' })
+    default: () => ({ has_update: false, current_version: 'v2.1.12' })
   }
 });
 
-defineEmits(['update:currentTab', 'open-patrol', 'open-full-patrol', 'open-routes', 'open-auth', 'open-update']);
+defineEmits(['update:currentTab', 'open-full-patrol', 'open-routes', 'open-auth', 'open-update']);
+
+const showGrabModal = ref(false);
 
 const fullPatrolLabel = computed(() => {
-  if (props.patrolState?.running && props.patrolState?.mode === 'all') {
+  if (props.patrolState?.running) {
     const { completed, total, percent } = props.patrolState;
     const safeTotal = total > 0 ? total : 397;
     const pct = percent !== undefined && percent !== null ? ` (${percent}%)` : '';
     return `普查中 ${completed}/${safeTotal}${pct}`;
   }
   return '全网普查';
-});
-
-const headerLabel = computed(() => {
-  if (props.patrolState?.running && props.patrolState?.mode !== 'all') {
-    const { completed, total, percent } = props.patrolState;
-    const safeTotal = total > 0 ? total : 30;
-    const pct = percent !== undefined && percent !== null ? ` (${percent}%)` : '';
-    return `监控中 ${completed}/${safeTotal}${pct}`;
-  }
-  if (props.sniperState?.running) {
-    return `秒级盯盘 (${props.sniperState.interval_seconds || 5}s · ${props.sniperState.total_checks || 0}次)`;
-  }
-  return '航线监控';
 });
 </script>
 
@@ -382,17 +428,190 @@ const headerLabel = computed(() => {
   color: #0284c7;
 }
 
-.web-edition-pill {
+.grab-edition-pill {
   background: linear-gradient(135deg, #f0f9ff 0%, #e0f2fe 100%);
   border-color: #7dd3fc;
 }
-.web-edition-pill:hover {
+.grab-edition-pill:hover {
   background: linear-gradient(135deg, #e0f2fe 0%, #bae6fd 100%);
   border-color: #38bdf8;
 }
-.web-edition-text {
+.grab-edition-text {
   color: #0369a1 !important;
   font-weight: 700 !important;
+}
+
+/* 抢票专版介绍与下载引导模态框 */
+.grab-modal-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 2000;
+  background: rgba(15, 23, 42, 0.55);
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 18px;
+}
+
+.grab-modal-card {
+  width: 100%;
+  max-width: 460px;
+  background: #ffffff;
+  border-radius: 16px;
+  border: 1px solid #e2e8f0;
+  box-shadow: 0 22px 48px rgba(15, 23, 42, 0.2);
+  padding: 20px 22px;
+  box-sizing: border-box;
+  animation: grabPopIn 0.2s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+@keyframes grabPopIn {
+  from { opacity: 0; transform: translateY(8px) scale(0.97); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+
+.grab-modal-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding-bottom: 14px;
+  border-bottom: 1px solid #f1f5f9;
+}
+
+.grab-head-left {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.grab-head-badge {
+  width: 36px;
+  height: 36px;
+  border-radius: 10px;
+  background: linear-gradient(135deg, #0284c7 0%, #0369a1 100%);
+  color: #ffffff;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.grab-head-title {
+  font-size: 0.98rem;
+  font-weight: 800;
+  color: #0f172a;
+}
+
+.grab-head-sub {
+  font-size: 0.74rem;
+  color: #64748b;
+  margin-top: 2px;
+}
+
+.grab-close-btn {
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  border: none;
+  background: #f1f5f9;
+  color: #64748b;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition: all 0.15s;
+}
+.grab-close-btn:hover {
+  background: #e2e8f0;
+  color: #0f172a;
+}
+
+.grab-feature-list {
+  display: flex;
+  flex-direction: column;
+  gap: 11px;
+  padding: 16px 0;
+}
+
+.grab-feature-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 9px 11px;
+  border-radius: 10px;
+  background: #f8fafc;
+  border: 1px solid #f1f5f9;
+}
+
+.feat-icon {
+  width: 24px;
+  height: 24px;
+  border-radius: 6px;
+  background: #e0f2fe;
+  color: #0284c7;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  margin-top: 1px;
+}
+
+.feat-title {
+  font-size: 0.82rem;
+  font-weight: 700;
+  color: #0f172a;
+}
+
+.feat-desc {
+  font-size: 0.73rem;
+  color: #64748b;
+  margin-top: 2px;
+  line-height: 1.4;
+}
+
+.grab-modal-actions {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  padding-top: 4px;
+}
+
+.btn-quark-primary {
+  width: 100%;
+  height: 42px;
+  border-radius: 10px;
+  background: linear-gradient(135deg, #0284c7 0%, #0369a1 100%);
+  color: #ffffff;
+  font-size: 0.88rem;
+  font-weight: 800;
+  text-decoration: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  box-shadow: 0 6px 16px rgba(2, 132, 199, 0.28);
+  transition: all 0.18s ease;
+}
+.btn-quark-primary:hover {
+  transform: translateY(-1px);
+  box-shadow: 0 10px 22px rgba(2, 132, 199, 0.36);
+  filter: brightness(1.04);
+}
+
+.dl-icon {
+  display: inline-flex;
+  align-items: center;
+}
+
+.grab-platform-note {
+  font-size: 0.74rem;
+  font-weight: 500;
+  color: #64748b;
+  line-height: 1.2;
 }
 
 /* 统一文字基线与字体 */
@@ -472,14 +691,12 @@ const headerLabel = computed(() => {
   border-color: #7dd3fc;
 }
 
-.full-patrol-pill.is-patrolling,
-.patrol-pill.is-patrolling {
+.full-patrol-pill.is-patrolling {
   border-color: #86efac;
   background: #f0fdf4;
 }
 
-.full-patrol-pill.is-patrolling .btn-label-text,
-.patrol-pill.is-patrolling .btn-label-text {
+.full-patrol-pill.is-patrolling .btn-label-text {
   color: #166534;
   font-weight: 700;
 }
@@ -581,13 +798,12 @@ const headerLabel = computed(() => {
     display: none !important;
   }
 
-  /* 巡检与航线管理胶囊在小屏仅保留图标 */
-  .patrol-pill .btn-label-text,
+  /* 航线管理胶囊在小屏仅保留图标 */
   .route-manage-pill .btn-label-text {
     display: none !important;
   }
 
-  .web-edition-pill .btn-label-text {
+  .grab-edition-pill .btn-label-text {
     font-size: 0.7rem !important;
   }
 }

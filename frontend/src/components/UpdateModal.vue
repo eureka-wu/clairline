@@ -18,7 +18,8 @@
         <div class="version-banner-box">
           <div class="version-meta-row">
             <div class="version-label">
-              当前运行版本：<span class="version-tag-number">{{ updateInfo?.current_version || 'v2.1.3' }}</span>
+              当前运行版本：<span class="version-tag-number">{{ updateInfo?.current_version || 'v2.1.12' }}</span>
+              <span v-if="updateInfo?.platform_label" style="margin-left:6px; font-size:0.74rem; color:#64748b;">({{ updateInfo.platform_label }})</span>
             </div>
             <div v-if="updateInfo?.has_update" class="status-badge badge-new">
               最新：{{ updateInfo?.latest_version }}
@@ -29,7 +30,10 @@
           </div>
           
           <div class="version-app-title">
-            {{ updateInfo?.release_name || '长龙航空畅飞助手 v2.1.3' }}
+            {{ updateInfo?.release_name || '长龙畅飞助手 · 抢票专版' }}
+          </div>
+          <div v-if="sourceLabel" style="margin-top:4px; font-size:0.72rem; color:#64748b;">
+            {{ sourceLabel }}
           </div>
         </div>
 
@@ -55,14 +59,14 @@
       <!-- 模态框底部操作栏 -->
       <div class="update-modal-footer">
         <a 
-          :href="updateInfo?.page_url || 'https://github.com/eureka-wu/clairline/releases'" 
+          :href="updateInfo?.github_download_url || updateInfo?.page_url || 'https://github.com/eureka-wu/clairline/releases'" 
           target="_blank" 
           rel="noopener noreferrer"
           class="btn-github-link"
-          title="在浏览器中查看 GitHub Release 详情"
+          title="前往 GitHub Releases 备选下载"
         >
           <span class="footer-btn-icon" v-html="ICONS.github"></span>
-          <span>查看 GitHub 页面</span>
+          <span>{{ updateInfo?.has_update ? 'GitHub 备选下载' : '查看 GitHub Releases' }}</span>
         </a>
 
         <div class="footer-action-group">
@@ -80,14 +84,14 @@
           </button>
           <a 
             v-if="updateInfo?.has_update"
-            :href="updateInfo?.download_url" 
+            :href="updateInfo?.quark_url || updateInfo?.download_url || 'https://pan.quark.cn/s/bb609cfbd1a8'" 
             target="_blank" 
             rel="noopener noreferrer"
             class="btn-download"
             @click="$emit('close')"
           >
-            <span class="footer-btn-icon" v-html="ICONS.arrowRight"></span>
-            <span>立即下载最新版 Exe</span>
+            <span class="footer-btn-icon" v-html="ICONS.rocket"></span>
+            <span>{{ downloadBtnLabel }}</span>
           </a>
         </div>
       </div>
@@ -105,6 +109,19 @@ const props = defineProps({
 });
 
 const emit = defineEmits(['close', 'ignore-version']);
+
+const downloadBtnLabel = computed(() => {
+  const isMac = props.updateInfo?.platform === 'macos';
+  return isMac ? '夸克网盘下载新版 DMG' : '夸克网盘下载新版 EXE';
+});
+
+const sourceLabel = computed(() => {
+  const s = props.updateInfo?.source;
+  if (s === 'quark+github') return '检测源：夸克网盘国内高速通道 + GitHub Releases';
+  if (s === 'quark') return '检测源：夸克网盘国内高速通道';
+  if (s === 'github') return '检测源：GitHub Releases (-grab)';
+  return '';
+});
 
 const formattedNotes = computed(() => {
   const raw = props.updateInfo?.release_notes || '';

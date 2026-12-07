@@ -204,7 +204,7 @@ def reset_user_auth(user: dict | None = None, token: str = "") -> dict:
 db.init_db()
 
 PORT = 3000
-APP_VERSION = "v2.1.11"
+APP_VERSION = "v2.1.12"
 GITHUB_REPO = "eureka-wu/clairline"
 client = SecCardClient()
 scheduler = MonitorScheduler(client)
@@ -276,68 +276,209 @@ def start_daily_first_patrol_if_needed(user_profile: dict) -> bool:
     t.start()
     return True
 
-def check_github_update():
-    """向 GitHub Releases API 检索最新版本与发布日志 (方案 A)"""
-    import urllib.request, re
+QUARK_SHARE_PWD_ID = "bb609cfbd1a8"
+QUARK_SHARE_URL = f"https://pan.quark.cn/s/{QUARK_SHARE_PWD_ID}"
+
+
+def _parse_semver(v_str: str) -> list[int]:
+    import re
+    nums = re.findall(r"\d+", str(v_str or ""))
+    return [int(x) for x in nums] if nums else [0]
+
+
+def _check_quark_share_update(target_ext: str) -> dict | None:
+    """
+    通过夸克网盘公开分享只读接口扫描最新安装包文件名（国内直连毫秒级，无需登录）。
+    自动遍历分享目录（最多 2 层），按当前系统后缀（.exe / .dmg）提取最高版本号。
+    """
+    import urllib.request, urllib.parse, re
     try:
-        url = f"https://api.github.com/repos/{GITHUB_REPO}/releases/latest"
+        headers = {
+            "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
+            "Accept": "application/json, text/plain, */*",
+            "Referer": QUARK_SHARE_URL,
+        }
+        tok_req = urllib.request.Request(
+            "https://drive-pc.quark.cn/1/clouddrive/share/sharepage/token?pr=ucpro&fr=pc",
+            data=json.dumps({"pwd_id": QUARK_SHARE_PWD_ID, "passcode": ""}).encode("utf-8"),
+            headers={**headers, "Content-Type": "application/json"},
+        )
+        with urllib.request.urlopen(tok_req, timeout=5) as resp:
+            tok_data = json.loads(resp.read().decode("utf-8"))
+        stoken = (tok_data.get("data") or {}).get("stoken")
+        if not stoken:
+            return None
+
+        best = None
+        pat = re.compile(r"LoongAirHelper-v(\d+(?:\.\d+)+)\.(exe|dmg)$", re.IGNORECASE)
+
+        def scan_dir(pdir_fid: str = "0", depth: int = 0):
+            nonlocal best
+            detail_url = (
+                f"https://drive-pc.quark.cn/1/clouddrive/share/sharepage/detail"
+                f"?pr=ucpro&fr=pc&pwd_id={QUARK_SHARE_PWD_ID}&stoken={urllib.parse.quote(stoken)}"
+                f"&pdir_fid={urllib.parse.quote(str(pdir_fid))}&force=0&_page=1&_size=50"
+            )
+            req = urllib.request.Request(detail_url, headers=headers)
+            with urllib.request.urlopen(req, timeout=5) as r2:
+                d2 = json.loads(r2.read().decode("utf-8"))
+            items = (d2.get("data") or {}).get("list") or []
+            for item in items:
+                if item.get("dir") and depth < 2 and item.get("fid"):
+                    scan_dir(item["fid"], depth + 1)
+                    continue
+                fname = str(item.get("file_name") or "").strip()
+                m = pat.search(fname)
+                if not m:
+                    continue
+                ver_num, ext = m.group(1), "." + m.group(2).lower()
+                if ext != target_ext:
+                    continue
+                ver_tag = f"v{ver_num}"
+                ver_tuple = _parse_semver(ver_tag)
+                if best is None or ver_tuple > best["ver_tuple"]:
+                    best = {
+                        "version": ver_tag,
+                        "ver_tuple": ver_tuple,
+                        "file_name": fname,
+                        "file_size": int(item.get("size") or 0),
+                    }
+
+        scan_dir("0", 0)
+        return best
+    except Exception:
+        return None
+
+
+def _check_github_grab_release(target_ext: str) -> dict | None:
+    """向 GitHub Releases API 检索最新抢票专版 (*-grab) 及详细更新日志与备选直链"""
+    import urllib.request
+    try:
+        url = f"https://api.github.com/repos/{GITHUB_REPO}/releases?per_page=10"
         req = urllib.request.Request(url, headers={
             "User-Agent": "Clairline-Desktop",
-            "Accept": "application/vnd.github.v3+json"
+            "Accept": "application/vnd.github+json",
         })
-        with urllib.request.urlopen(req, timeout=6) as resp:
-            data = json.loads(resp.read().decode("utf-8"))
-            latest_tag = data.get("tag_name", "").strip()
+        with urllib.request.urlopen(req, timeout=4) as resp:
+            releases = json.loads(resp.read().decode("utf-8"))
+        if not isinstance(releases, list):
+            return None
 
-            def parse_ver(v_str):
-                nums = re.findall(r"\d+", v_str)
-                return [int(x) for x in nums] if nums else [0]
+        best = None
+        for rel in releases:
+            if not isinstance(rel, dict) or rel.get("draft"):
+                continue
+            tag = str(rel.get("tag_name") or "").strip()
+            if not tag:
+                continue
+            # 抢票桌面版优先匹配 -grab 后缀，其次兼容普通 v* 版本
+            is_grab = "-grab" in tag.lower()
+            ver_tuple = _parse_semver(tag)
+            score = (1 if is_grab else 0, ver_tuple)
+            if best is None or score > best["score"]:
+                dl_url = rel.get("html_url") or f"https://github.com/{GITHUB_REPO}/releases"
+                for asset in rel.get("assets") or []:
+                    name = str(asset.get("name") or "").lower()
+                    if name.endswith(target_ext) and "-v" in name:
+                        dl_url = asset.get("browser_download_url") or dl_url
+                        break
+                else:
+                    for asset in rel.get("assets") or []:
+                        name = str(asset.get("name") or "").lower()
+                        if name.endswith(target_ext):
+                            dl_url = asset.get("browser_download_url") or dl_url
+                            break
+                best = {
+                    "score": score,
+                    "version": tag,
+                    "ver_tuple": ver_tuple,
+                    "release_name": rel.get("name") or tag,
+                    "release_notes": rel.get("body") or "",
+                    "page_url": rel.get("html_url") or f"https://github.com/{GITHUB_REPO}/releases",
+                    "download_url": dl_url,
+                }
+        return best
+    except Exception:
+        return None
 
-            curr_v = parse_ver(APP_VERSION)
-            latest_v = parse_ver(latest_tag)
-            has_update = latest_v > curr_v
 
-            # 寻找发布的 exe 附件直接下载链接
-            download_url = data.get("html_url", f"https://github.com/{GITHUB_REPO}/releases/latest")
-            for asset in data.get("assets", []):
-                name = asset.get("name", "")
-                if name.endswith(".exe"):
-                    download_url = asset.get("browser_download_url", download_url)
-                    break
+def check_github_update():
+    """
+    抢票桌面版双源智能检查更新：
+    1. 主源（国内高速首选）：自动扫描夸克网盘公开分享目录中的最新安装包（支持按 Win/Mac 自动识别 .exe/.dmg）；
+    2. 辅源（详情补充/兜底）：检索 GitHub Releases 最新 *-grab 版本，补充详细更新日志与 GitHub 备选直链。
+    """
+    is_mac = sys.platform == "darwin"
+    target_ext = ".dmg" if is_mac else ".exe"
+    platform_label = "macOS (Apple Silicon)" if is_mac else "Windows (x64)"
+    curr_v = _parse_semver(APP_VERSION)
 
-            return {
-                "ok": True,
-                "current_version": APP_VERSION,
-                "latest_version": latest_tag or APP_VERSION,
-                "has_update": has_update,
-                "release_name": data.get("name", latest_tag),
-                "release_notes": data.get("body", ""),
-                "page_url": data.get("html_url", f"https://github.com/{GITHUB_REPO}/releases/latest"),
-                "download_url": download_url
-            }
-    except Exception as ex:
-        err_msg = str(ex)
-        # 核心防空处理：若 GitHub 仓库尚未正式发布 Release，GitHub API 会返回 404 Not Found
-        # 此时应判定为正常状态，当前即为最新版，绝不向用户弹报错 Toast
-        if "404" in err_msg or "Not Found" in err_msg:
-            return {
-                "ok": True,
-                "current_version": APP_VERSION,
-                "latest_version": APP_VERSION,
-                "has_update": False,
-                "release_name": "长龙航空畅飞助手 v2.1.3",
-                "release_notes": "当前已是官方最新版本，暂无新版本发布。",
-                "page_url": f"https://github.com/{GITHUB_REPO}/releases",
-                "download_url": f"https://github.com/{GITHUB_REPO}/releases"
-            }
+    quark_info = _check_quark_share_update(target_ext)
+    gh_info = _check_github_grab_release(target_ext)
+
+    if not quark_info and not gh_info:
         return {
-            "ok": False,
+            "ok": True,
             "current_version": APP_VERSION,
             "latest_version": APP_VERSION,
             "has_update": False,
-            "error": err_msg,
-            "page_url": f"https://github.com/{GITHUB_REPO}/releases"
+            "platform": "macos" if is_mac else "windows",
+            "platform_label": platform_label,
+            "source": "offline",
+            "release_name": f"长龙畅飞助手 · 抢票专版 {APP_VERSION}",
+            "release_notes": "当前网络暂未连接上更新源（夸克网盘 / GitHub），请稍后重试或手动前往网盘查看。",
+            "quark_url": QUARK_SHARE_URL,
+            "page_url": f"https://github.com/{GITHUB_REPO}/releases",
+            "download_url": QUARK_SHARE_URL,
         }
+
+    # 融合双源：谁版本号高以谁为准；版本一致时夸克作高速下载主源 + GitHub 补充更新日志
+    q_ver = quark_info["ver_tuple"] if quark_info else [0]
+    g_ver = gh_info["ver_tuple"] if gh_info else [0]
+
+    if quark_info and q_ver >= g_ver:
+        latest_ver = quark_info["version"]
+        latest_tuple = q_ver
+        source = "quark+github" if (gh_info and q_ver == g_ver) else "quark"
+        notes = (
+            gh_info["release_notes"]
+            if (gh_info and q_ver == g_ver and gh_info.get("release_notes"))
+            else f"检测到夸克网盘已发布新版安装包：{quark_info['file_name']}（国内网盘高速直达，下载覆盖即可，历史账号与配置自动保留）。"
+        )
+        rel_name = (
+            gh_info["release_name"]
+            if (gh_info and q_ver == g_ver and gh_info.get("release_name"))
+            else f"长龙畅飞助手 · 极速抢票专版 {latest_ver}"
+        )
+        page_url = (gh_info["page_url"] if gh_info else f"https://github.com/{GITHUB_REPO}/releases")
+        gh_dl_url = (gh_info["download_url"] if (gh_info and q_ver == g_ver) else page_url)
+    else:
+        latest_ver = gh_info["version"]
+        latest_tuple = g_ver
+        source = "github"
+        notes = gh_info.get("release_notes") or ""
+        rel_name = gh_info.get("release_name") or f"长龙畅飞助手 · 极速抢票专版 {latest_ver}"
+        page_url = gh_info.get("page_url") or f"https://github.com/{GITHUB_REPO}/releases"
+        gh_dl_url = gh_info.get("download_url") or page_url
+
+    has_update = latest_tuple > curr_v
+
+    return {
+        "ok": True,
+        "current_version": APP_VERSION,
+        "latest_version": latest_ver,
+        "has_update": has_update,
+        "platform": "macos" if is_mac else "windows",
+        "platform_label": platform_label,
+        "source": source,
+        "quark_file_name": quark_info["file_name"] if quark_info else "",
+        "release_name": rel_name,
+        "release_notes": notes,
+        "quark_url": QUARK_SHARE_URL,
+        "page_url": page_url,
+        "download_url": QUARK_SHARE_URL,
+        "github_download_url": gh_dl_url,
+    }
 
 
 class AppHandler(http.server.SimpleHTTPRequestHandler):
