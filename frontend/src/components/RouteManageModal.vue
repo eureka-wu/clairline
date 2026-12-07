@@ -49,13 +49,31 @@
               <div class="rm-field">
                 <label class="rm-label">出发城市</label>
                 <div class="rm-input-row">
-                  <input
-                    v-model.trim="fromCity"
-                    list="rm-cities-datalist"
-                    class="rm-input"
-                    placeholder="如：杭州、厦门..."
+                  <el-select
+                    v-model="fromCity"
+                    filterable
+                    allow-create
+                    default-first-option
+                    clearable
+                    :filter-method="filterFromCity"
+                    placeholder="搜索出发城市/拼音/三字码..."
+                    class="custom-el-select rm-city-select"
+                    popper-class="rm-city-select-popper"
                     :disabled="submitting"
-                  />
+                    @visible-change="(v) => { if (!v) fromCityQuery = ''; }"
+                  >
+                    <el-option
+                      v-for="item in filteredFromCities"
+                      :key="item.city"
+                      :label="item.province ? `${item.city} (${item.province})` : `${item.city} (${item.iata})`"
+                      :value="item.city"
+                    >
+                      <div class="rm-opt-row">
+                        <span class="rm-opt-city">{{ item.city }}</span>
+                        <span class="rm-opt-sub">{{ item.province ? `${item.province} · ${item.iata}` : item.iata }}</span>
+                      </div>
+                    </el-option>
+                  </el-select>
                   <input
                     v-model.trim="fromIataInput"
                     class="rm-iata-input"
@@ -78,13 +96,31 @@
               <div class="rm-field">
                 <label class="rm-label">目的城市</label>
                 <div class="rm-input-row">
-                  <input
-                    v-model.trim="toCity"
-                    list="rm-cities-datalist"
-                    class="rm-input"
-                    placeholder="如：大理、厦门..."
+                  <el-select
+                    v-model="toCity"
+                    filterable
+                    allow-create
+                    default-first-option
+                    clearable
+                    :filter-method="filterToCity"
+                    placeholder="搜索目的城市/拼音/三字码..."
+                    class="custom-el-select rm-city-select"
+                    popper-class="rm-city-select-popper"
                     :disabled="submitting"
-                  />
+                    @visible-change="(v) => { if (!v) toCityQuery = ''; }"
+                  >
+                    <el-option
+                      v-for="item in filteredToCities"
+                      :key="item.city"
+                      :label="item.province ? `${item.city} (${item.province})` : `${item.city} (${item.iata})`"
+                      :value="item.city"
+                    >
+                      <div class="rm-opt-row">
+                        <span class="rm-opt-city">{{ item.city }}</span>
+                        <span class="rm-opt-sub">{{ item.province ? `${item.province} · ${item.iata}` : item.iata }}</span>
+                      </div>
+                    </el-option>
+                  </el-select>
                   <input
                     v-model.trim="toIataInput"
                     class="rm-iata-input"
@@ -96,10 +132,6 @@
                 </div>
               </div>
             </div>
-
-            <datalist id="rm-cities-datalist">
-              <option v-for="c in citiesCatalog" :key="c.city" :value="c.city">{{ c.city }} ({{ c.iata }})</option>
-            </datalist>
 
             <div class="rm-form-footer">
               <label class="rm-checkbox-label">
@@ -208,6 +240,7 @@
 <script setup>
 import { ref, computed, watch } from 'vue';
 import { ICONS } from '../data/icons.js';
+import { CITY_METADATA } from '../data/city-meta.js';
 import { fetchManagedRoutes, addVerifiedRoute, deleteManagedRoute } from '../api/routes.js';
 
 const props = defineProps({
@@ -231,12 +264,62 @@ const fromCity = ref('');
 const toCity = ref('');
 const fromIataInput = ref('');
 const toIataInput = ref('');
+const fromCityQuery = ref('');
+const toCityQuery = ref('');
 const includeReturn = ref(true);
 const submitting = ref(false);
 const deletingKey = ref('');
 const searchQuery = ref('');
 const filterMode = ref('all');
 const feedback = ref({ type: '', text: '' });
+
+// 与外部筛选栏保持一致的城市排序与拼音/省份检索体验（长龙核心枢纽排在前面）
+const enrichedCities = computed(() => {
+  const hubOrder = Object.keys(CITY_METADATA);
+  const rankMap = {};
+  hubOrder.forEach((c, idx) => { rankMap[c] = idx; });
+
+  return citiesCatalog.value
+    .map(c => {
+      const meta = CITY_METADATA[c.city] || {};
+      return {
+        city: c.city,
+        iata: c.iata,
+        province: meta.province || '',
+        pinyin: (meta.pinyin || '').toLowerCase(),
+        rank: rankMap[c.city] !== undefined ? rankMap[c.city] : 9999
+      };
+    })
+    .sort((a, b) => (a.rank !== b.rank ? a.rank - b.rank : a.city.localeCompare(b.city, 'zh-CN')));
+});
+
+function matchCityQuery(item, q) {
+  if (!q) return true;
+  return (
+    item.city.toLowerCase().includes(q) ||
+    item.iata.toLowerCase().includes(q) ||
+    item.province.toLowerCase().includes(q) ||
+    item.pinyin.includes(q)
+  );
+}
+
+const filteredFromCities = computed(() => {
+  const q = fromCityQuery.value.trim().toLowerCase();
+  return enrichedCities.value.filter(item => matchCityQuery(item, q));
+});
+
+const filteredToCities = computed(() => {
+  const q = toCityQuery.value.trim().toLowerCase();
+  return enrichedCities.value.filter(item => matchCityQuery(item, q));
+});
+
+function filterFromCity(q) {
+  fromCityQuery.value = q || '';
+}
+
+function filterToCity(q) {
+  toCityQuery.value = q || '';
+}
 
 const cityToIataMap = computed(() => {
   const m = {};
@@ -396,7 +479,7 @@ async function handleDeleteRoute(item) {
 .rm-overlay {
   position: fixed;
   inset: 0;
-  z-index: 2050;
+  z-index: 2000;
   background: rgba(15, 23, 42, 0.56);
   backdrop-filter: blur(6px);
   -webkit-backdrop-filter: blur(6px);
@@ -586,23 +669,43 @@ async function handleDeleteRoute(item) {
 
 .rm-input-row {
   display: flex;
+  align-items: center;
   gap: 6px;
 }
 
-.rm-input {
+.rm-city-select {
   flex: 1;
   min-width: 0;
-  height: 36px;
-  border: 1px solid #cbd5e1;
-  border-radius: 8px;
-  padding: 0 10px;
-  font-size: 0.84rem;
-  color: #0f172a;
-  outline: none;
 }
-.rm-input:focus {
-  border-color: #0284c7;
-  box-shadow: 0 0 0 2px rgba(2, 132, 199, 0.14);
+
+:deep(.rm-city-select .el-select__wrapper) {
+  height: 36px;
+  min-height: 36px;
+  border-radius: 8px !important;
+  font-weight: 700;
+  box-shadow: 0 0 0 1px #cbd5e1 inset !important;
+}
+
+:deep(.rm-city-select .el-select__wrapper.is-focused) {
+  box-shadow: 0 0 0 1.5px #0284c7 inset !important;
+}
+
+.rm-opt-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  width: 100%;
+  gap: 10px;
+}
+
+.rm-opt-city {
+  font-weight: 700;
+  color: #0f172a;
+}
+
+.rm-opt-sub {
+  font-size: 0.74rem;
+  color: #64748b;
 }
 
 .rm-iata-input {
@@ -924,5 +1027,11 @@ async function handleDeleteRoute(item) {
     width: 100%;
     height: 30px;
   }
+}
+</style>
+
+<style>
+.rm-city-select-popper {
+  z-index: 3200 !important;
 }
 </style>
