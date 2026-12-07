@@ -12,6 +12,7 @@ GitHub: https://github.com/eureka-wu/clairline
 import os
 import sys
 import shutil
+import plistlib
 import subprocess
 from pathlib import Path
 
@@ -48,6 +49,42 @@ def generate_mac_icns():
         print(f"[*] 图标生成提示 (将使用默认 png): {ex}")
         shutil.rmtree(ASSETS_DIR / "app.iconset", ignore_errors=True)
         return png_path
+
+def patch_mac_info_plist(app_path: Path):
+    """补齐 macOS .app 包的 Info.plist 版本号与基础元数据，避免默认显示 0.0.0"""
+    plist_path = app_path / "Contents" / "Info.plist"
+    if not plist_path.exists():
+        raise FileNotFoundError(f"未找到 Info.plist: {plist_path}")
+
+    ver_clean = VERSION.lstrip("vV")
+    with open(plist_path, "rb") as f:
+        info = plistlib.load(f)
+
+    info["CFBundleShortVersionString"] = ver_clean
+    info["CFBundleVersion"] = ver_clean
+    info["CFBundleIdentifier"] = "com.eureka-wu.loongairhelper"
+    info["CFBundleDisplayName"] = "长龙畅飞助手"
+    info["NSHighResolutionCapable"] = True
+
+    with open(plist_path, "wb") as f:
+        plistlib.dump(info, f)
+
+    print(f"[+] 已更新 Info.plist 版本号为 {ver_clean} ({info['CFBundleIdentifier']})")
+
+
+def codesign_mac_app(app_path: Path):
+    """修改 Info.plist 后重新签名 .app，确保签名完整有效（支持通过 MACOS_SIGN_IDENTITY 注入正式开发者证书）"""
+    identity = os.environ.get("MACOS_SIGN_IDENTITY", "").strip() or "-"
+    cmd = ["codesign", "--force", "--deep", "--sign", identity]
+    if identity != "-":
+        cmd.extend(["--options", "runtime", "--timestamp"])
+    cmd.append(str(app_path))
+
+    print(f"[*] 正在对 {app_path.name} 执行 macOS 代码签名 (identity={identity})...")
+    subprocess.run(cmd, check=True)
+    subprocess.run(["codesign", "--verify", "--deep", "--strict", str(app_path)], check=True)
+    print("[+] codesign 深度完整性校验通过！")
+
 
 def build_mac():
     print("=" * 65)
@@ -104,7 +141,8 @@ def build_mac():
         "--hidden-import=bottle",
         "--hidden-import=requests",
         "--hidden-import=sqlite3",
-        # 排除无用模块以极限加速
+        # 排除无用模块以极限加速 (macOS 不支持 pyi_splash，必须彻底排除防止启动时初始化异常闪退)
+        "--exclude-module=pyi_splash",
         "--exclude-module=PyQt5",
         "--exclude-module=PyQt6",
         "--exclude-module=PySide2",
@@ -127,6 +165,10 @@ def build_mac():
     if not app_path.exists():
         print(f"[!] 找不到生成的应用包: {app_path}")
         sys.exit(1)
+
+    # 补齐 Info.plist 真实版本号并重签校验
+    patch_mac_info_plist(app_path)
+    codesign_mac_app(app_path)
 
     dmg_path = ROOT_DIR / "dist" / f"{APP_NAME}-{VERSION}.dmg"
     dmg_alias = ROOT_DIR / "dist" / f"{APP_NAME}.dmg"

@@ -19,4 +19,6 @@
 | 平台 | 架构 | 文件名 | 说明 |
 | :--- | :--- | :--- | :--- |
 | **Windows** | x64 | `LoongAirHelper-v2.1.11.exe` | 绿色单文件免安装版，双击即用，数据 100% 纯本地存储 |
-| **macOS** | Apple Silicon (M1/M2/M3/M4) | `LoongAirHelper-v2.1.11.dmg` | 原生 arm64 架构拖拽安装镜像 |
+| **macOS** | Apple Silicon (M1/M2/M3/M4) | `LoongAirHelper-v2.1.11.dmg` | 原生 arm64 架构拖拽安装镜像（已修复 `pyi_splash` 启动闪退与包版本号） |
+
+> **macOS 首次启动提示**：由于当前尚未接入付费 Apple Developer 证书公证，首次打开若系统提示「无法验证开发者」，请右键点击 `LoongAirHelper.app` 选择「打开」，或在终端执行 `xattr -cr ~/Applications/LoongAirHelper.app`（或 `/Applications/LoongAirHelper.app`）即可正常启动。

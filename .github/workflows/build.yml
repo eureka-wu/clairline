@@ -54,6 +54,29 @@ jobs:
         run: |
           python scripts/build_mac.py
 
+      - name: Verify macOS App Bundle
+        run: |
+          python - <<'EOF'
+          import plistlib
+          from pathlib import Path
+          import sys
+
+          app = Path("dist/LoongAirHelper.app")
+          plist_path = app / "Contents" / "Info.plist"
+          with open(plist_path, "rb") as f:
+              info = plistlib.load(f)
+          short_ver = info.get("CFBundleShortVersionString", "")
+          bundle_ver = info.get("CFBundleVersion", "")
+          print(f"[VERIFY] Info.plist: CFBundleShortVersionString={short_ver}, CFBundleVersion={bundle_ver}")
+          assert short_ver and short_ver != "0.0.0", f"Invalid version: {short_ver}"
+          assert bundle_ver and bundle_ver != "0.0.0", f"Invalid bundle version: {bundle_ver}"
+
+          splash_hits = [str(p) for p in app.rglob("*pyi_splash*")]
+          assert not splash_hits, f"Unexpected pyi_splash artifacts in macOS bundle: {splash_hits}"
+          print("[VERIFY] No pyi_splash artifacts found in macOS app bundle.")
+          EOF
+          codesign --verify --deep --strict dist/LoongAirHelper.app
+
       - name: Upload macOS Apple Silicon DMG
         uses: actions/upload-artifact@v4
         with:
