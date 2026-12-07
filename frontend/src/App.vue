@@ -6,7 +6,6 @@
       :patrol-state="patrolState"
       :auth-status="authStatus"
       :update-info="updateInfo"
-      @open-patrol="handleOpenPatrol"
       @open-full-patrol="handleHeaderFullPatrol"
       @open-routes="routeManageVisible = true"
       @open-auth="openAuthModal(false)"
@@ -120,17 +119,6 @@
       @refresh-calendar="handleRefreshCalendar"
     />
 
-    <!-- 航线监控与全网普查模态框 -->
-    <PatrolModal 
-      :visible="patrolModalVisible"
-      :patrol-state="patrolState"
-      :routes="availableRoutes"
-      @close="patrolModalVisible = false"
-      @triggered="handlePatrolTriggered"
-      @expand-full="handleExpandFull"
-      @saved="() => { showToast('监控配置已成功保存！'); }"
-    />
-
     <!-- 长龙航线库管理模态框（公开浏览规则与航线，登录验真增删） -->
     <RouteManageModal
       :visible="routeManageVisible"
@@ -166,7 +154,7 @@
           <div class="first-guide-title">首次同步全网放票大盘</div>
           <div class="first-guide-desc">
             当前本地暂无放票日历数据，建议先执行一次全网普查点亮全国可兑航线；
-            扫描支持后台静默运行，不影响浏览或配置监控。
+            扫描支持后台静默运行，不影响继续浏览航线或地图。
           </div>
           <div class="first-guide-actions">
             <button type="button" class="first-guide-btn-cancel" @click="dismissFirstPatrolGuide">稍后再说</button>
@@ -202,7 +190,7 @@
           </div>
           <div class="mini-widget-body">
             <div class="mini-widget-top">
-              <span class="mini-badge-mode">{{ patrolState.mode === 'all' ? '全网普查中' : '重点巡检中' }}</span>
+              <span class="mini-badge-mode">全网普查中</span>
               <span class="mini-percent">{{ patrolState.percent || 0 }}%</span>
             </div>
             <div class="mini-route-info">
@@ -248,7 +236,6 @@ import RouteFilterBar from './components/RouteFilterBar.vue';
 import RouteCard from './components/RouteCard.vue';
 import SeatPopover from './components/SeatPopover.vue';
 import RouteDetailDrawer from './components/RouteDetailDrawer.vue';
-import PatrolModal from './components/PatrolModal.vue';
 import RouteManageModal from './components/RouteManageModal.vue';
 import AuthModal from './components/AuthModal.vue';
 import UpdateModal from './components/UpdateModal.vue';
@@ -257,7 +244,7 @@ import AppDialog from './components/AppDialog.vue';
 import FullPatrolProgress from './components/FullPatrolProgress.vue';
 
 import { fetchAvailableRoutes, queryLiveFlights, refreshRouteCalendar } from './api/flights.js';
-import { fetchPatrolHotRoutes, fetchPatrolStatus, triggerPatrol } from './api/patrol.js';
+import { fetchPatrolStatus, triggerPatrol } from './api/patrol.js';
 import { fetchAuthStatus } from './api/auth.js';
 import { checkSystemUpdate } from './api/system.js';
 import { DIRECT_MAP } from './data/routes-network.js';
@@ -311,7 +298,6 @@ const availableRoutes = ref(getInitialRoutes());
 const isInitialLoading = ref(availableRoutes.value.length === 0);
 const seatCache = ref({});
 const summary = ref({});
-const patrolCount = ref(30);
 
 // 航线监控实时状态
 const patrolState = ref({
@@ -459,7 +445,6 @@ function startPatrolPolling() {
 // 模态框与抽屉
 const drawerVisible = ref(false);
 const selectedRoute = ref({});
-const patrolModalVisible = ref(false);
 const routeManageVisible = ref(false);
 const authModalVisible = ref(false);
 const autoStartCaptureOnOpen = ref(false);
@@ -672,37 +657,9 @@ function handleFullPatrolCompleted() {
   initData();
 }
 
-function handlePatrolTriggered(mode = 'all') {
-  if (mode) {
-    patrolState.value.mode = mode;
-    patrolState.value.running = true;
-    if (mode === 'all') {
-      patrolState.value.total = patrolState.value.total > 0 ? patrolState.value.total : 397;
-    }
-  }
-  startPatrolPolling();
-  if (patrolState.value.mode === 'all') {
-    fullPatrolVisible.value = true;
-  }
-}
-
-function handleOpenPatrol() {
-  if (!authStatus.value?.is_logged_in) {
-    showToast('「航线监控与全网普查」需要使用会员账号凭证，请先登录！');
-    openAuthModal(false);
-    return;
-  }
-  patrolModalVisible.value = true;
-}
-
 async function handleRoutesUpdated() {
   await initData();
   showToast('航线库与大盘数据已实时更新！');
-}
-
-function handleExpandFull() {
-  patrolModalVisible.value = false;
-  fullPatrolVisible.value = true;
 }
 
 function handleMinimizePatrol() {
@@ -869,14 +826,6 @@ async function initData() {
   } catch (err) {
     console.warn('获取大盘数据异常:', err);
   }
-
-  // 加载巡检数量
-  try {
-    if (authStatus.value?.is_logged_in) {
-      const pRes = await fetchPatrolHotRoutes();
-      if (pRes?.routes) patrolCount.value = pRes.routes.length;
-    }
-  } catch (e) {}
 }
 
 function cancelPopoverClose() {

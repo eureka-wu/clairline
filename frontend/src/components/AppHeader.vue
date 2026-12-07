@@ -71,36 +71,21 @@
           <span class="btn-label-text login-text">手机验证码登录</span>
         </button>
 
-        <!-- 2. 独立全网普查一级入口 + 航线监控按钮 -->
+        <!-- 2. 独立全网普查一级入口（网页端精简移除重点监控，专注全网放票大盘） -->
         <button
           v-if="authStatus?.is_logged_in"
           type="button"
           class="header-pill-btn full-patrol-pill"
-          :class="{ 'is-patrolling': patrolState?.running && patrolState?.mode === 'all' }"
+          :class="{ 'is-patrolling': patrolState?.running }"
           @click="$emit('open-full-patrol')"
           title="一键扫描全国直飞航线未来 30 天放票日历"
         >
           <span
             class="btn-icon-wrap icon-cyan"
             v-html="ICONS.radar"
-            :class="{ 'spin-icon': patrolState?.running && patrolState?.mode === 'all' }"
+            :class="{ 'spin-icon': patrolState?.running }"
           ></span>
           <span class="btn-label-text">{{ fullPatrolLabel }}</span>
-        </button>
-
-        <button 
-          v-if="authStatus?.is_logged_in" type="button" 
-          class="header-pill-btn patrol-pill"
-          :class="{ 'is-patrolling': patrolState?.running && patrolState?.mode !== 'all' }"
-          @click="$emit('open-patrol')"
-          title="航线监控与放票提醒"
-        >
-          <span 
-            class="btn-icon-wrap icon-slate" 
-            v-html="ICONS.radar" 
-            :class="{ 'spin-icon': patrolState?.running && patrolState?.mode !== 'all' }"
-          ></span>
-          <span class="btn-label-text">{{ headerLabel }}</span>
         </button>
 
         <!-- 2.5 航线管理按钮（公开可见，浏览免登录，增删需登录官方验真） -->
@@ -228,28 +213,18 @@ const props = defineProps({
   }
 });
 
-defineEmits(['update:currentTab', 'open-patrol', 'open-full-patrol', 'open-routes', 'open-auth', 'open-update']);
+defineEmits(['update:currentTab', 'open-full-patrol', 'open-routes', 'open-auth', 'open-update']);
 
 const showGrabModal = ref(false);
 
 const fullPatrolLabel = computed(() => {
-  if (props.patrolState?.running && props.patrolState?.mode === 'all') {
+  if (props.patrolState?.running) {
     const { completed, total, percent } = props.patrolState;
     const safeTotal = total > 0 ? total : 397;
     const pct = percent !== undefined && percent !== null ? ` (${percent}%)` : '';
     return `普查中 ${completed}/${safeTotal}${pct}`;
   }
   return '全网普查';
-});
-
-const headerLabel = computed(() => {
-  if (props.patrolState?.running && props.patrolState?.mode !== 'all') {
-    const { completed, total, percent } = props.patrolState;
-    const safeTotal = total > 0 ? total : 30;
-    const pct = percent !== undefined && percent !== null ? ` (${percent}%)` : '';
-    return `巡检中 ${completed}/${safeTotal}${pct}`;
-  }
-  return '航线监控';
 });
 </script>
 
@@ -702,14 +677,12 @@ const headerLabel = computed(() => {
   border-color: #7dd3fc;
 }
 
-.full-patrol-pill.is-patrolling,
-.patrol-pill.is-patrolling {
+.full-patrol-pill.is-patrolling {
   border-color: #86efac;
   background: #f0fdf4;
 }
 
-.full-patrol-pill.is-patrolling .btn-label-text,
-.patrol-pill.is-patrolling .btn-label-text {
+.full-patrol-pill.is-patrolling .btn-label-text {
   color: #166534;
   font-weight: 700;
 }
@@ -811,8 +784,7 @@ const headerLabel = computed(() => {
     display: none !important;
   }
 
-  /* 巡检与航线管理胶囊在小屏仅保留图标 */
-  .patrol-pill .btn-label-text,
+  /* 航线管理胶囊在小屏仅保留图标 */
   .route-manage-pill .btn-label-text {
     display: none !important;
   }
