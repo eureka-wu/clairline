@@ -29,8 +29,8 @@
             </div>
             <ul class="rm-rule-list">
               <li><strong>有真实航线才可添加：</strong>添加前将实时调用长龙航空官方畅飞卡接口核验，若无执飞航班或航线不存在，将直接提示<strong>查询失败并拒绝入库</strong>。</li>
-              <li><strong>公开查看 · 登录操作：</strong>所有访客均可浏览完整航线库；新增或删除航线需先登录长龙会员账号（用于调用官方接口验真）。</li>
-              <li><strong>实时生效与删除预警：</strong>新增成功后自动同步近 60 天放票日历并立即纳入筛选器、大盘与全网普查；删除航线会影响大盘与普查范围，请确认后谨慎操作。</li>
+              <li><strong>公开查看 · 登录验真添加：</strong>所有访客均可浏览完整航线库；添加新航线需先登录长龙会员账号（用于调用官方接口验真）。</li>
+              <li><strong>停飞航线自动清理：</strong>为防止误删，不提供手动删除入口；在<strong>全网普查</strong>时若检测到某条航线连续 60 天无航班且不在长龙官方航网内，系统将自动清理下架。</li>
             </ul>
           </div>
 
@@ -218,16 +218,6 @@
                     <span v-else class="rm-flights-text">已通过官方验真（班次随查票自动补充）</span>
                   </div>
                 </div>
-
-                <button
-                  type="button"
-                  class="rm-del-btn"
-                  :disabled="deletingKey === `${item.from}-${item.to}`"
-                  @click="handleDeleteRoute(item)"
-                  title="删除该航线（需登录并确认）"
-                >
-                  {{ deletingKey === `${item.from}-${item.to}` ? '删除中...' : '删除' }}
-                </button>
               </div>
             </div>
           </div>
@@ -241,7 +231,7 @@
 import { ref, computed, watch } from 'vue';
 import { ICONS } from '../data/icons.js';
 import { CITY_METADATA } from '../data/city-meta.js';
-import { fetchManagedRoutes, addVerifiedRoute, deleteManagedRoute } from '../api/routes.js';
+import { fetchManagedRoutes, addVerifiedRoute } from '../api/routes.js';
 
 const props = defineProps({
   visible: Boolean,
@@ -268,7 +258,6 @@ const fromCityQuery = ref('');
 const toCityQuery = ref('');
 const includeReturn = ref(true);
 const submitting = ref(false);
-const deletingKey = ref('');
 const searchQuery = ref('');
 const filterMode = ref('all');
 const feedback = ref({ type: '', text: '' });
@@ -426,51 +415,6 @@ async function handleAddRoute() {
     feedback.value = { type: 'error', text: '请求异常：' + (e.message || '网络错误') };
   } finally {
     submitting.value = false;
-  }
-}
-
-async function handleDeleteRoute(item) {
-  if (!props.authStatus?.is_logged_in) {
-    if (window.$toast) window.$toast('删除航线需先登录长龙会员账号！');
-    emit('open-auth');
-    return;
-  }
-
-  const isSeed = item.source !== 'custom';
-  const warnTitle = isSeed ? '高危操作预警：删除系统内置航线' : '确认删除航线';
-  const warnMessage = isSeed
-    ? `⚠️ 您正在删除【系统内置航线：${item.from} ➔ ${item.to}】！\n\n删除后，该航线将从首页大盘、城市筛选框与全网普查中彻底移除（网页端将同步影响所有访客；本地桌面版仅影响当前电脑），且对应放票日历缓存也会一并清理。如需恢复需重新通过官方验真添加。\n\n确定要继续删除吗？`
-    : `⚠️ 确定要删除新增航线【${item.from} ➔ ${item.to}】吗？\n\n删除后该航线及对应放票日历缓存将被立即移除。`;
-
-  const confirmed = window.$confirm
-    ? await window.$confirm({
-        title: warnTitle,
-        message: warnMessage,
-        type: 'warning',
-        confirmText: isSeed ? '我已知晓风险，确认删除' : '确认删除',
-        cancelText: '取消'
-      })
-    : window.confirm(warnMessage);
-
-  if (!confirmed) return;
-
-  const key = `${item.from}-${item.to}`;
-  deletingKey.value = key;
-  feedback.value = { type: '', text: '' };
-  try {
-    const res = await deleteManagedRoute(item.from, item.to);
-    if (res && res.ok) {
-      feedback.value = { type: 'success', text: res.message || `已删除航线【${item.from} ➔ ${item.to}】` };
-      await loadRoutes();
-      emit('updated');
-    } else {
-      feedback.value = { type: 'error', text: res?.error || '删除失败' };
-      if (res?.needLogin) emit('open-auth');
-    }
-  } catch (e) {
-    feedback.value = { type: 'error', text: '删除请求异常：' + (e.message || '网络错误') };
-  } finally {
-    deletingKey.value = '';
   }
 }
 </script>
@@ -986,28 +930,6 @@ async function handleDeleteRoute(item) {
 
 .rm-flights-text {
   color: #64748b;
-}
-
-.rm-del-btn {
-  height: 28px;
-  padding: 0 10px;
-  border-radius: 6px;
-  border: 1px solid #fecaca;
-  background: #fef2f2;
-  color: #dc2626;
-  font-size: 0.74rem;
-  font-weight: 700;
-  cursor: pointer;
-  flex-shrink: 0;
-  transition: all 0.15s;
-}
-.rm-del-btn:hover:not(:disabled) {
-  background: #fee2e2;
-  border-color: #f87171;
-}
-.rm-del-btn:disabled {
-  opacity: 0.5;
-  cursor: not-allowed;
 }
 
 .rm-empty {

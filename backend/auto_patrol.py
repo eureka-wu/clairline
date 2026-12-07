@@ -94,13 +94,14 @@ PATROL_STATE = {
     "status_text": "待命状态 (无正在运行的巡检任务)"
 }
 
-def scan_routes_pool(client: SecCardClient, route_list: list[tuple[str, str]], pool_name: str, batch_id: str) -> dict:
+def scan_routes_pool(client: SecCardClient, route_list: list[tuple[str, str]], pool_name: str, batch_id: str, prune_missing: bool | None = None) -> dict:
     """受控扫描航线池，拉取放票日历并实时覆盖写入本地 SQLite 数据库"""
     total = len(route_list)
     # 动态从数据库读取巡检拟人延迟规则
     cfg = db.get_patrol_config()
     default_delay = float(cfg.get("hot_min_delay_seconds", "4.2"))
     is_hot_pool = total <= 35
+    should_prune = (not is_hot_pool) if prune_missing is None else bool(prune_missing)
     min_interval = default_delay if is_hot_pool else 1.1
 
     rate_limiter = RateLimiter(min_interval=min_interval) if is_hot_pool else None
@@ -116,6 +117,25 @@ def scan_routes_pool(client: SecCardClient, route_list: list[tuple[str, str]], p
 
     success_count = 0
     fail_count = 0
+    pruned_count = 0
+    official_dest_cache: dict[str, set[str] | None] = {}
+    official_dest_lock = threading.Lock()
+
+    def get_official_dests_cached(frm_city: str) -> set[str] | None:
+        with official_dest_lock:
+            if frm_city in official_dest_cache:
+                return official_dest_cache[frm_city]
+        codes = None
+        try:
+            if hasattr(client, "get_official_destination_codes"):
+                res_codes = client.get_official_destination_codes(frm_city)
+                if isinstance(res_codes, set) and len(res_codes) > 0:
+                    codes = res_codes
+        except Exception:
+            codes = None
+        with official_dest_lock:
+            official_dest_cache[frm_city] = codes
+        return codes
 
     PATROL_STATE["total"] = total
     PATROL_STATE["completed"] = 0
@@ -127,7 +147,7 @@ def scan_routes_pool(client: SecCardClient, route_list: list[tuple[str, str]], p
     abort_event = threading.Event()
 
     def worker():
-        nonlocal success_count, fail_count, consecutive_auth_fails
+        nonlocal success_count, fail_count, pruned_count, consecutive_auth_fails
         while not q.empty() and not abort_event.is_set():
             try:
                 frm, to = q.get_nowait()
@@ -164,39 +184,73 @@ def scan_routes_pool(client: SecCardClient, route_list: list[tuple[str, str]], p
                 if cal_map is not None:
                     duration_ms = int((time.perf_counter() - t_start) * 1000)
                     consecutive_auth_fails = 0
-                    
-                    # 核心功能：数据更新实时覆盖数据库对应的数据！
-                    db.save_route_calendar(frm, to, cal_map)
-                    
-                    # 统计有效有票出行日数量
-                    avail_days = sum(1 for v in cal_map.values() if (v == 1 or v is True))
-                    
-                    # 巡检记录写入数据库流水表 patrol_logs
-                    db.record_patrol_log(
-                        batch_id=batch_id,
-                        patrol_mode="hot" if is_hot_pool else "all",
-                        from_city=frm,
-                        to_city=to,
-                        avail_count=avail_days,
-                        status="SUCCESS",
-                        error_msg="",
-                        duration_ms=duration_ms
-                    )
 
-                    with lock:
-                        key = f"{frm}-{to}"
-                        results[key] = {
-                            "from": frm,
-                            "to": to,
-                            "calendar": cal_map,
-                            "updatedAt": datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-                        }
-                        success_count += 1
-                        PATROL_STATE["success"] = success_count
-                        PATROL_STATE["completed"] = success_count + fail_count
-                        PATROL_STATE["percent"] = round((PATROL_STATE["completed"] / total) * 100, 1) if total > 0 else 0
-                        if success_count % 5 == 0 or success_count == total:
-                            print(f"  ⚡ [{pool_name}] 进度: {success_count}/{total} ({PATROL_STATE['percent']}%) 已实时落库")
+                    # 全网普查自动淘汰机制：若近 60 天日历完整返回且全部为 -4（无航班），
+                    # 再经官方可达目的地接口二次核验确认不在航网内，则自动移除停飞/无效航线（双重保险防误删）
+                    has_active_day = any(v in (1, 0, -1, -2, -3) or v is True for v in cal_map.values())
+                    is_pruned = False
+                    if should_prune and len(cal_map) >= 30 and (not has_active_day):
+                        dest_codes = get_official_dests_cached(frm)
+                        _, to_iata = db.resolve_city_iata(to)
+                        if dest_codes and to_iata and (to_iata not in dest_codes):
+                            try:
+                                db.delete_flight_route(frm, to)
+                                is_pruned = True
+                                print(f"  🧹 [自动清理] 检测到无航班停飞航线【{frm} ➔ {to}({to_iata})】，已从航线库自动移除")
+                            except Exception as prune_ex:
+                                print(f"  [!] 自动清理航线 {frm}->{to} 提示: {prune_ex}")
+
+                    if is_pruned:
+                        avail_days = 0
+                        db.record_patrol_log(
+                            batch_id=batch_id,
+                            patrol_mode="all",
+                            from_city=frm,
+                            to_city=to,
+                            avail_count=0,
+                            status="PRUNED",
+                            error_msg="全网普查60天无航班且不在长龙官方可达航网，已自动清理",
+                            duration_ms=duration_ms
+                        )
+                        with lock:
+                            pruned_count += 1
+                            success_count += 1
+                            PATROL_STATE["success"] = success_count
+                            PATROL_STATE["completed"] = success_count + fail_count
+                            PATROL_STATE["percent"] = round((PATROL_STATE["completed"] / total) * 100, 1) if total > 0 else 0
+                    else:
+                        # 核心功能：数据更新实时覆盖数据库对应的数据！
+                        db.save_route_calendar(frm, to, cal_map)
+                        
+                        # 统计有效有票出行日数量
+                        avail_days = sum(1 for v in cal_map.values() if (v == 1 or v is True))
+                        
+                        # 巡检记录写入数据库流水表 patrol_logs
+                        db.record_patrol_log(
+                            batch_id=batch_id,
+                            patrol_mode="hot" if is_hot_pool else "all",
+                            from_city=frm,
+                            to_city=to,
+                            avail_count=avail_days,
+                            status="SUCCESS",
+                            error_msg="",
+                            duration_ms=duration_ms
+                        )
+
+                        with lock:
+                            key = f"{frm}-{to}"
+                            results[key] = {
+                                "from": frm,
+                                "to": to,
+                                "calendar": cal_map,
+                                "updatedAt": datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+                            }
+                            success_count += 1
+                            PATROL_STATE["success"] = success_count
+                            PATROL_STATE["completed"] = success_count + fail_count
+                            PATROL_STATE["percent"] = round((PATROL_STATE["completed"] / total) * 100, 1) if total > 0 else 0
+                            if success_count % 5 == 0 or success_count == total:
+                                print(f"  ⚡ [{pool_name}] 进度: {success_count}/{total} ({PATROL_STATE['percent']}%) 已实时落库")
                 else:
                     raise last_err or Exception("未知网络异常")
             except Exception as e:
