@@ -374,11 +374,27 @@ class SecCardClient:
         except Exception:
             return []
 
+    def _resolve_iata(self, city_or_code: str, explicit_iata: str = "") -> str:
+        exp = str(explicit_iata or "").strip().upper()
+        if len(exp) == 3 and exp.isalpha():
+            return exp
+        clean = str(city_or_code or "").strip()
+        if clean in CITY_IATA:
+            return CITY_IATA[clean]
+        try:
+            import db
+            _, resolved = db.resolve_city_iata(clean)
+            if resolved:
+                return resolved
+        except Exception:
+            pass
+        return clean.upper()
+
     def search_flights(self, frm: str, to: str, date_str: str) -> list[dict]:
         """查询某航线某日航班与真实余量，具备高精度智能航班号反查算法"""
         self.check_and_reload()
-        frm_code = CITY_IATA.get(frm, frm)
-        to_code = CITY_IATA.get(to, to)
+        frm_code = self._resolve_iata(frm)
+        to_code = self._resolve_iata(to)
         p = dict(self.template)
         p["departureAirportCode"] = frm_code
         p["arriveAirportCode"] = to_code
@@ -456,11 +472,11 @@ class SecCardClient:
                 })
         return flight_items
 
-    def get_calendar(self, frm: str, to: str) -> dict:
+    def get_calendar(self, frm: str, to: str, from_iata: str = "", to_iata: str = "") -> dict:
         """查询整条航线近 60 天官方兑换日历 (1=有可兑, 0=已兑完, -1=未开放, -2=不适用, -3=已截止, -4=无航班)"""
         self.check_and_reload()
-        frm_code = CITY_IATA.get(frm, frm)
-        to_code = CITY_IATA.get(to, to)
+        frm_code = self._resolve_iata(frm, from_iata)
+        to_code = self._resolve_iata(to, to_iata)
         ch = self.template.get("SaleChannel", 8)
         p = {
             "scgTid": str(self.template.get("secCardGrantTid", "")),
@@ -481,10 +497,10 @@ class SecCardClient:
         max_date_str = (today + timedelta(days=60)).strftime("%Y-%m-%d")
         return {d: s for d, s in raw_map.items() if today_str <= d <= max_date_str}
 
-    def get_official_destinations(self, frm: str) -> list[str]:
+    def get_official_destinations(self, frm: str, from_iata: str = "") -> list[str]:
         """从长龙官方直接拉取某出发地允许兑换的官方目的地城市列表"""
         self.check_and_reload()
-        frm_code = CITY_IATA.get(frm, frm)
+        frm_code = self._resolve_iata(frm, from_iata)
         ch = self.template.get("SaleChannel", 8)
         p = {
             "scgTid": str(self.template.get("secCardGrantTid", "")),
@@ -504,6 +520,100 @@ class SecCardClient:
                 elif "遵义" in c: c = "遵义"
                 cities.add(c)
         return sorted(cities)
+
+    def get_official_destination_codes(self, frm: str, from_iata: str = "") -> set[str]:
+        """从长龙官方拉取某出发地允许兑换的目的地机场三字码集合"""
+        self.check_and_reload()
+        frm_code = self._resolve_iata(frm, from_iata)
+        ch = self.template.get("SaleChannel", 8)
+        p = {
+            "scgTid": str(self.template.get("secCardGrantTid", "")),
+            "fromCode": frm_code,
+            "SaleChannel": ch,
+            "saleChannel": ch,
+            "language": "zh-cn"
+        }
+        res = self.call_api("/coupon/client/getSecCardArriveAirport", p)
+        dom = res.get("domAirports", {})
+        codes = set()
+        for _, airports in dom.items():
+            if not isinstance(airports, list):
+                continue
+            for a in airports:
+                if not isinstance(a, dict):
+                    continue
+                for k in ("airportCode", "code", "cityCode", "threeCode"):
+                    val = str(a.get(k) or "").strip().upper()
+                    if len(val) == 3 and val.isalpha():
+                        codes.add(val)
+        return codes
+
+    def verify_route_exists(self, frm: str, to: str, from_iata: str = "", to_iata: str = "") -> dict:
+        """
+        调用长龙官方接口实时校验该航线是否存在有效畅飞卡航班。
+        规则：仅当近 60 天官方日历存在有效执飞/开放状态（排除全 -4 无航班）或官方可达目的机场列表命中时，才允许入库。
+        """
+        frm_code = self._resolve_iata(frm, from_iata)
+        to_code = self._resolve_iata(to, to_iata)
+        if len(frm_code) != 3 or not frm_code.isalpha() or len(to_code) != 3 or not to_code.isalpha():
+            return {"exists": False, "error": f"无效的机场三字码（出发: {frm_code or '空'}，到达: {to_code or '空'}），请补充 3 位大写字母三字码"}
+        if frm_code == to_code:
+            return {"exists": False, "error": "出发地与目的地机场不能相同"}
+
+        cal_map = self.get_calendar(frm, to, from_iata=frm_code, to_iata=to_code)
+        available_dates = sorted([d for d, s in cal_map.items() if s == 1])
+        active_dates = sorted([d for d, s in cal_map.items() if s in (1, 0, -1, -2, -3)])
+
+        in_official_list = False
+        if not active_dates:
+            try:
+                dest_codes = self.get_official_destination_codes(frm, from_iata=frm_code)
+                in_official_list = to_code in dest_codes
+            except Exception:
+                in_official_list = False
+
+        if not active_dates and not in_official_list:
+            return {
+                "exists": False,
+                "error": f"查询失败：长龙官方接口未查到【{frm}({frm_code}) ➔ {to}({to_code})】的畅飞卡航线或近期执飞航班，无法添加！",
+                "fromIata": frm_code,
+                "toIata": to_code,
+            }
+
+        sample_flights = []
+        probe_date = available_dates[0] if available_dates else (active_dates[0] if active_dates else "")
+        if probe_date:
+            try:
+                p = dict(self.template)
+                p["departureAirportCode"] = frm_code
+                p["arriveAirportCode"] = to_code
+                p["departureTime"] = f"{probe_date}T00:00:00"
+                raw_res = self.call_api("secCardSearchFlights", p)
+                for fi in (raw_res.get("flightInfos") or []):
+                    dep_t = str(fi.get("departureTime") or "")[11:16]
+                    arr_t = str(fi.get("arriveTime") or "")[11:16]
+                    f_no = str(fi.get("flightNo") or fi.get("flightNumber") or fi.get("carrierFlightNo") or "").strip()
+                    if not f_no:
+                        f_no = f"GJ-{dep_t.replace(':', '')}" if dep_t else "OFFICIAL"
+                    sample_flights.append({
+                        "flightNo": f_no,
+                        "depTime": dep_t,
+                        "arrTime": arr_t,
+                        "aircraft": str(fi.get("aircraftType") or "A320"),
+                        "stopover": "经停" if fi.get("stopOver") else "直飞",
+                    })
+            except Exception:
+                pass
+
+        return {
+            "exists": True,
+            "fromIata": frm_code,
+            "toIata": to_code,
+            "availableDates": available_dates,
+            "activeDays": len(active_dates),
+            "calendarMap": cal_map,
+            "flights": sample_flights,
+        }
 
 
 def create_user_client(user_profile: dict | None) -> SecCardClient | None:

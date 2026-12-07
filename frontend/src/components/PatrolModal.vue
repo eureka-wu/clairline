@@ -285,6 +285,10 @@ const props = defineProps({
   patrolState: {
     type: Object,
     default: () => ({ running: false, mode: 'idle', completed: 0, total: 0, percent: 0, current_route: '' })
+  },
+  routes: {
+    type: Array,
+    default: () => []
   }
 });
 
@@ -314,10 +318,24 @@ function filterDestMethod(query) {
 }
 
 // 可出发城市 (按直达航线数量由多到少排序，常用城市居前)
+const dynamicDirectMap = computed(() => {
+  if (Array.isArray(props.routes) && props.routes.length > 0) {
+    const m = {};
+    for (const r of props.routes) {
+      if (!r?.from || !r?.to) continue;
+      if (!m[r.from]) m[r.from] = [];
+      if (!m[r.from].includes(r.to)) m[r.from].push(r.to);
+    }
+    return m;
+  }
+  return DIRECT_MAP;
+});
+
 const availableOrigins = computed(() => {
-  return Object.keys(CITY_METADATA)
-    .filter(c => (DIRECT_MAP[c] || []).length > 0)
-    .sort((a, b) => (DIRECT_MAP[b] || []).length - (DIRECT_MAP[a] || []).length);
+  const map = dynamicDirectMap.value;
+  return Object.keys(map)
+    .filter(c => (map[c] || []).length > 0)
+    .sort((a, b) => (map[b] || []).length - (map[a] || []).length);
 });
 
 const filteredOrigins = computed(() => {
@@ -331,7 +349,7 @@ const filteredOrigins = computed(() => {
   });
 });
 
-const availableDestsForNew = computed(() => DIRECT_MAP[newFrom.value] || []);
+const availableDestsForNew = computed(() => dynamicDirectMap.value[newFrom.value] || []);
 
 const filteredDests = computed(() => {
   const q = destQuery.value.trim().toLowerCase();
@@ -354,7 +372,7 @@ const currentRouteDisplay = computed(() => {
 });
 
 watch(newFrom, (val) => {
-  const dests = DIRECT_MAP[val] || [];
+  const dests = dynamicDirectMap.value[val] || [];
   if (!dests.includes(newTo.value)) {
     newTo.value = dests[0] || '';
   }

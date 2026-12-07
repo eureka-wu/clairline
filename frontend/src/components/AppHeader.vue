@@ -103,6 +103,17 @@
           <span class="btn-label-text">{{ headerLabel }}</span>
         </button>
 
+        <!-- 2.5 航线管理按钮（公开可见，浏览免登录，增删需登录官方验真） -->
+        <button
+          type="button"
+          class="header-pill-btn route-manage-pill"
+          @click="$emit('open-routes')"
+          title="查看全国已收录长龙航线、收录规则，并支持官方接口验真添加新航线"
+        >
+          <span class="btn-icon-wrap icon-slate" v-html="ICONS.plane"></span>
+          <span class="btn-label-text">航线管理</span>
+        </button>
+
         <!-- 3. 查看独立抢票桌面专版引导按钮 -->
         <button
           type="button"
@@ -217,7 +228,7 @@ const props = defineProps({
   }
 });
 
-defineEmits(['update:currentTab', 'open-patrol', 'open-full-patrol', 'open-auth', 'open-update']);
+defineEmits(['update:currentTab', 'open-patrol', 'open-full-patrol', 'open-routes', 'open-auth', 'open-update']);
 
 const showGrabModal = ref(false);
 
@@ -800,8 +811,9 @@ const headerLabel = computed(() => {
     display: none !important;
   }
 
-  /* 巡检胶囊在小屏仅保留雷达图标 */
-  .patrol-pill .btn-label-text {
+  /* 巡检与航线管理胶囊在小屏仅保留图标 */
+  .patrol-pill .btn-label-text,
+  .route-manage-pill .btn-label-text {
     display: none !important;
   }
 

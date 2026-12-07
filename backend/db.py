@@ -76,13 +76,39 @@ CITY_IATA_MAP = {
     '太原':'TYN','乌鲁木齐':'URC','潍坊':'WEF','威海':'WEH','茅台':'WMT','温州':'WNZ',
     '武汉':'WUH','无锡':'WUX','襄阳':'XFN','西安':'XIY','西宁':'XNN','徐州':'XUZ',
     '烟台':'YNT','珠海':'ZUH','遵义':'ZYI','包头':'BAV','南京':'NKG','南宁':'NNG',
-    '常州':'CZX','柳州':'LZH','济南':'TNA','福州':'FOC','赤峰':'CIF','延吉':'YNJ','长白山':'NBS'
+    '常州':'CZX','柳州':'LZH','济南':'TNA','福州':'FOC','赤峰':'CIF','延吉':'YNJ','长白山':'NBS',
+    # 扩展全国主要民航城市三字码（供航线管理添加长龙新开航线时自动匹配）
+    '厦门':'XMN','合肥':'HFE','南昌':'KHN','石家庄':'SJW','天津':'TSN','绵阳':'MIG',
+    '宜宾':'YBP','西昌':'XIC','大理':'DLU','保山':'BSD','腾冲':'TCZ','昭通':'ZAT',
+    '文山':'WNH','普洱':'SYM','临沧':'LNJ','南通':'NTG','扬州':'YTY','盐城':'YNZ',
+    '淮安':'HIA','连云港':'LYG','义乌':'YIW','台州':'HYN','舟山':'HSN','衢州':'JUZ',
+    '揭阳':'SWA','湛江':'ZHA','惠州':'HUZ','梅州':'MXZ','韶关':'HSC','桂林':'KWL',
+    '北海':'BHY','百色':'AEB','玉林':'YLX','十堰':'WDS','宜昌':'YIH','鄂州':'EHU',
+    '常德':'CGD','怀化':'HJJ','永州':'LLF','邵阳':'WGN','郴州':'HCZ','岳阳':'YYA',
+    '井冈山':'JGS','景德镇':'JDZ','宜春':'YIC','上饶':'SQD','九江':'JIU','武夷山':'WUS',
+    '三明':'SQJ','黄山':'TXN','阜阳':'FUG','池州':'JUH','安庆':'AQG','芜湖':'WHA',
+    '洛阳':'LYA','南阳':'NNY','信阳':'XAI','大同':'DAT','运城':'YCU','长治':'CIH',
+    '临汾':'LFQ','吕梁':'LLV','忻州':'WUT','鄂尔多斯':'DSN','通辽':'TGO','乌兰浩特':'HLH',
+    '锡林浩特':'XIL','满洲里':'NZH','巴彦淖尔':'RLK','乌海':'WUA','二连浩特':'ERL',
+    '阿尔山':'YIE','延安':'ENY','榆林':'UYN','汉中':'HZG','安康':'AKA','敦煌':'DNH',
+    '嘉峪关':'JGN','庆阳':'IQN','张掖':'YZY','陇南':'LNL','中卫':'ZHY','固原':'GYU',
+    '格尔木':'GOQ','玉树':'YUS','拉萨':'LXA','林芝':'LZY','昌都':'BPX','日喀则':'RKZ',
+    '库尔勒':'KRL','伊宁':'YIN','和田':'HTN','博乐':'BPL','塔城':'TCG','吐鲁番':'TLQ',
+    '哈密':'HMI','库车':'KCA','且末':'IQM','若羌':'RQA','莎车':'QSZ','于田':'YTW',
+    '牡丹江':'MDG','佳木斯':'JMU','齐齐哈尔':'NDG','大庆':'DQA','黑河':'HEK','漠河':'OHE',
+    '伊春':'LDS','抚远':'FYJ','松原':'YSQ','白城':'DBC','丹东':'DDG','锦州':'JNZ',
+    '朝阳':'CHG','鞍山':'AOG','营口':'YKH','秦皇岛':'BPE','唐山':'TVS','张家口':'ZQZ',
+    '承德':'CDE','济宁':'JNG','日照':'RIZ','万州':'WXN','黔江':'JIQ','铜仁':'TEN',
+    '毕节':'BFJ','兴义':'ACX','六盘水':'LPF','安顺':'AVA','凯里':'KJH','荔波':'LLB',
+    '南充':'NAO','广元':'GYS','攀枝花':'PZI','稻城':'DCY','九寨沟':'JZH','琼海':'BAR'
 }
 
 IATA_CITY_MAP = {v: k for k, v in CITY_IATA_MAP.items()}
-# 兼容成都双流/天府互转
+# 兼容多机场城市互转
 IATA_CITY_MAP['CTU'] = '成都'
 IATA_CITY_MAP['TFU'] = '成都'
+IATA_CITY_MAP['PKX'] = '北京'
+IATA_CITY_MAP['SHA'] = '上海'
 
 def normalize_city(name_or_code: str) -> str:
     """将城市名或 IATA 三字码统一规范化为数据库标准的中文城市名（如 'HGH' -> '杭州', '杭州' -> '杭州'）"""
@@ -101,7 +127,51 @@ def normalize_iata(name_or_code: str) -> str:
     clean = str(name_or_code).strip()
     if clean in CITY_IATA_MAP:
         return CITY_IATA_MAP[clean]
-    return clean.upper()
+    upper = clean.upper()
+    if re.match(r"^[A-Z]{3}$", upper):
+        return upper
+    return ""
+
+def resolve_city_iata(city_or_code: str, explicit_iata: str = "") -> tuple[str, str]:
+    """
+    结合内存映射与数据库 flight_routes 历史记录，解析 (标准中文城市名, 3位机场三字码)。
+    """
+    exp = str(explicit_iata or "").strip().upper()
+    if exp and not re.match(r"^[A-Z]{3}$", exp):
+        exp = ""
+    raw = str(city_or_code or "").strip()
+    if not raw:
+        return ("", exp)
+    city = normalize_city(raw)
+    code = exp or normalize_iata(city) or normalize_iata(raw)
+    if not code:
+        try:
+            conn = get_connection()
+            try:
+                cur = conn.cursor()
+                cur.execute(
+                    "SELECT from_iata FROM flight_routes WHERE from_city = ? AND from_iata != '' LIMIT 1",
+                    (city,)
+                )
+                r1 = cur.fetchone()
+                if r1 and r1[0]:
+                    code = str(r1[0]).strip().upper()
+                else:
+                    cur.execute(
+                        "SELECT to_iata FROM flight_routes WHERE to_city = ? AND to_iata != '' LIMIT 1",
+                        (city,)
+                    )
+                    r2 = cur.fetchone()
+                    if r2 and r2[0]:
+                        code = str(r2[0]).strip().upper()
+            finally:
+                conn.close()
+        except Exception:
+            pass
+    if city and code and city not in CITY_IATA_MAP:
+        CITY_IATA_MAP[city] = code
+        IATA_CITY_MAP.setdefault(code, city)
+    return (city, code)
 
 
 # -----------------------------------------------------------------------------
@@ -399,9 +469,21 @@ def init_db():
                 frequency TEXT NOT NULL DEFAULT '',
                 stopover TEXT NOT NULL DEFAULT '',
                 season TEXT NOT NULL DEFAULT '',
+                source VARCHAR(16) NOT NULL DEFAULT 'seed',
+                created_at VARCHAR(32) NOT NULL DEFAULT '',
                 UNIQUE (from_city, to_city, flight_no, dep_time)
             )
         """)
+        try:
+            cur_fr = conn.cursor()
+            cur_fr.execute("PRAGMA table_info(flight_routes)")
+            fr_cols = {r[1] for r in cur_fr.fetchall()}
+            if "source" not in fr_cols:
+                conn.execute("ALTER TABLE flight_routes ADD COLUMN source VARCHAR(16) NOT NULL DEFAULT 'seed'")
+            if "created_at" not in fr_cols:
+                conn.execute("ALTER TABLE flight_routes ADD COLUMN created_at VARCHAR(32) NOT NULL DEFAULT ''")
+        except Exception:
+            pass
         conn.execute("CREATE INDEX IF NOT EXISTS idx_flight_routes_ft ON flight_routes(from_city, to_city)")
 
         # 4. 航线放票日历表 (flight_calendar) - is_available 1 表示有票，0 表示无票/禁兑
@@ -1025,10 +1107,13 @@ def get_available_routes_dto() -> dict:
             FROM flight_routes
         """)
         flights_map = {}
+        route_iata_map = {}
         for f in cur.fetchall():
             pair = (f["from_city"], f["to_city"])
             if pair not in flights_map:
                 flights_map[pair] = []
+            if pair not in route_iata_map and (f["from_iata"] or f["to_iata"]):
+                route_iata_map[pair] = (f["from_iata"] or "", f["to_iata"] or "")
             flights_map[pair].append({
                 "flightNo": f["flight_no"],
                 "depTime": f["dep_time"],
@@ -1044,8 +1129,9 @@ def get_available_routes_dto() -> dict:
         for (frm, to) in all_route_pairs:
             dates = routes_dates_map.get((frm, to), [])
             f_list = flights_map.get((frm, to), [])
-            frm_iata = CITY_IATA_MAP.get(frm, "")
-            to_iata = CITY_IATA_MAP.get(to, "")
+            db_frm_iata, db_to_iata = route_iata_map.get((frm, to), ("", ""))
+            frm_iata = db_frm_iata or CITY_IATA_MAP.get(frm, "")
+            to_iata = db_to_iata or CITY_IATA_MAP.get(to, "")
             routes_list.append({
                 "from": frm,
                 "to": to,
@@ -1084,6 +1170,158 @@ def get_patrol_routes(user_id: str = "default") -> list[tuple[str, str]]:
         return [(r[0], r[1]) for r in rows]
     finally:
         conn.close()
+
+def list_managed_routes(keyword: str = "") -> list[dict]:
+    """查询航线管理列表（聚合每条去向航线的班次、来源及当前有效可兑天数）"""
+    min_date = get_min_bookable_date()
+    kw = str(keyword or "").strip().lower()
+    conn = get_connection()
+    try:
+        cur = conn.cursor()
+        cur.execute("""
+            SELECT from_city, to_city, COUNT(*) AS avail_days
+            FROM flight_calendar
+            WHERE is_available = 1 AND flight_date >= ?
+            GROUP BY from_city, to_city
+        """, (min_date,))
+        avail_map = {(r["from_city"], r["to_city"]): int(r["avail_days"] or 0) for r in cur.fetchall()}
+
+        cur.execute("""
+            SELECT from_city, to_city, from_iata, to_iata, flight_no, dep_time, arr_time, aircraft, stopover, source, created_at
+            FROM flight_routes
+            ORDER BY from_city ASC, to_city ASC, dep_time ASC
+        """)
+        grouped = {}
+        for r in cur.fetchall():
+            pair = (r["from_city"], r["to_city"])
+            if pair not in grouped:
+                grouped[pair] = {
+                    "from": r["from_city"],
+                    "to": r["to_city"],
+                    "fromIata": r["from_iata"] or CITY_IATA_MAP.get(r["from_city"], ""),
+                    "toIata": r["to_iata"] or CITY_IATA_MAP.get(r["to_city"], ""),
+                    "source": r["source"] or "seed",
+                    "createdAt": r["created_at"] or "",
+                    "availableDaysCount": avail_map.get(pair, 0),
+                    "flights": []
+                }
+            else:
+                if (r["source"] or "") == "custom":
+                    grouped[pair]["source"] = "custom"
+                if r["created_at"] and not grouped[pair]["createdAt"]:
+                    grouped[pair]["createdAt"] = r["created_at"]
+            f_no = r["flight_no"] or ""
+            if f_no and f_no != "OFFICIAL":
+                grouped[pair]["flights"].append({
+                    "flightNo": f_no,
+                    "depTime": r["dep_time"] or "",
+                    "arrTime": r["arr_time"] or "",
+                    "aircraft": r["aircraft"] or "",
+                    "stopover": r["stopover"] or "直飞"
+                })
+
+        result = []
+        for item in grouped.values():
+            item["flightCount"] = len(item["flights"])
+            if kw:
+                hay = " ".join([
+                    item["from"], item["to"], item["fromIata"], item["toIata"],
+                    " ".join(f["flightNo"] for f in item["flights"])
+                ]).lower()
+                if kw not in hay:
+                    continue
+            result.append(item)
+
+        # 自定义新增优先排在前面，其次按出发城市、目的城市排序
+        result.sort(key=lambda x: (0 if x["source"] == "custom" else 1, x["from"], x["to"]))
+        return result
+    finally:
+        conn.close()
+
+def add_custom_flight_route(
+    from_city: str,
+    to_city: str,
+    from_iata: str,
+    to_iata: str,
+    flights: list[dict] | None = None,
+    source: str = "custom"
+) -> dict:
+    """将通过长龙官方接口验真的航线写入 flight_routes 表"""
+    now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    frm = str(from_city).strip()
+    to = str(to_city).strip()
+    f_code = str(from_iata).strip().upper()
+    t_code = str(to_iata).strip().upper()
+    if frm and f_code:
+        CITY_IATA_MAP[frm] = f_code
+        IATA_CITY_MAP.setdefault(f_code, frm)
+    if to and t_code:
+        CITY_IATA_MAP[to] = t_code
+        IATA_CITY_MAP.setdefault(t_code, to)
+
+    rows_to_insert = []
+    if flights:
+        for fl in flights:
+            f_no = str(fl.get("flightNo") or fl.get("flight_no") or "").strip() or "OFFICIAL"
+            dep_t = str(fl.get("dep") or fl.get("depTime") or fl.get("dep_time") or "").strip()
+            arr_t = str(fl.get("arr") or fl.get("arrTime") or fl.get("arr_time") or "").strip()
+            ac = str(fl.get("aircraft") or "A320").strip()
+            stop = str(fl.get("stopover") or "直飞").strip()
+            rows_to_insert.append((frm, to, f_code, t_code, f_no, dep_t, arr_t, "", ac, "", stop, "", source, now_str))
+    if not rows_to_insert:
+        rows_to_insert.append((frm, to, f_code, t_code, "OFFICIAL", "", "", "", "A320", "", "直飞", "", source, now_str))
+
+    conn = get_connection()
+    try:
+        with conn:
+            cur = conn.cursor()
+            cur.execute("SELECT COUNT(*) FROM flight_routes WHERE from_city = ? AND to_city = ?", (frm, to))
+            existed = int(cur.fetchone()[0] or 0) > 0
+            conn.executemany("""
+                INSERT OR REPLACE INTO flight_routes
+                (from_city, to_city, from_iata, to_iata, flight_no, dep_time, arr_time, duration, aircraft, frequency, stopover, season, source, created_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """, rows_to_insert)
+        return {"ok": True, "existed": existed, "inserted": len(rows_to_insert), "from": frm, "to": to, "fromIata": f_code, "toIata": t_code}
+    finally:
+        conn.close()
+
+def delete_flight_route(from_city: str, to_city: str) -> dict:
+    """删除指定方向的航线记录，并同步清理该方向的放票日历与余票缓存"""
+    frm = str(from_city).strip()
+    to = str(to_city).strip()
+    conn = get_connection()
+    try:
+        with conn:
+            cur = conn.cursor()
+            cur.execute("SELECT COUNT(*) FROM flight_routes WHERE from_city = ? AND to_city = ?", (frm, to))
+            cnt = int(cur.fetchone()[0] or 0)
+            cur.execute("DELETE FROM flight_routes WHERE from_city = ? AND to_city = ?", (frm, to))
+            cur.execute("DELETE FROM flight_calendar WHERE from_city = ? AND to_city = ?", (frm, to))
+            cur.execute("DELETE FROM seat_queries WHERE from_city = ? AND to_city = ?", (frm, to))
+        return {"ok": True, "deleted": cnt, "from": frm, "to": to}
+    finally:
+        conn.close()
+
+def get_supported_cities_catalog() -> list[dict]:
+    """返回全国支持的城市及三字码目录（合并内置字典与数据库自定义城市）"""
+    merged = dict(CITY_IATA_MAP)
+    conn = get_connection()
+    try:
+        cur = conn.cursor()
+        cur.execute("SELECT DISTINCT from_city, from_iata FROM flight_routes WHERE from_iata != ''")
+        for r in cur.fetchall():
+            if r[0] and r[1]:
+                merged.setdefault(r[0], str(r[1]).upper())
+        cur.execute("SELECT DISTINCT to_city, to_iata FROM flight_routes WHERE to_iata != ''")
+        for r in cur.fetchall():
+            if r[0] and r[1]:
+                merged.setdefault(r[0], str(r[1]).upper())
+    except Exception:
+        pass
+    finally:
+        conn.close()
+    return [{"city": c, "iata": code} for c, code in sorted(merged.items(), key=lambda kv: kv[0])]
 
 def get_all_unique_patrol_routes() -> list[tuple[str, str]]:
     """从数据库聚合所有用户的重点监控航线（去重，供后台自动巡检机器人统一巡检入共享库）"""
@@ -1206,6 +1444,158 @@ def get_all_flight_routes() -> list[tuple[str, str]]:
         return [(r[0], r[1]) for r in rows]
     finally:
         conn.close()
+
+def list_managed_routes(keyword: str = "") -> list[dict]:
+    """查询航线管理列表（聚合每条去向航线的班次、来源及当前有效可兑天数）"""
+    min_date = get_min_bookable_date()
+    kw = str(keyword or "").strip().lower()
+    conn = get_connection()
+    try:
+        cur = conn.cursor()
+        cur.execute("""
+            SELECT from_city, to_city, COUNT(*) AS avail_days
+            FROM flight_calendar
+            WHERE is_available = 1 AND flight_date >= ?
+            GROUP BY from_city, to_city
+        """, (min_date,))
+        avail_map = {(r["from_city"], r["to_city"]): int(r["avail_days"] or 0) for r in cur.fetchall()}
+
+        cur.execute("""
+            SELECT from_city, to_city, from_iata, to_iata, flight_no, dep_time, arr_time, aircraft, stopover, source, created_at
+            FROM flight_routes
+            ORDER BY from_city ASC, to_city ASC, dep_time ASC
+        """)
+        grouped = {}
+        for r in cur.fetchall():
+            pair = (r["from_city"], r["to_city"])
+            if pair not in grouped:
+                grouped[pair] = {
+                    "from": r["from_city"],
+                    "to": r["to_city"],
+                    "fromIata": r["from_iata"] or CITY_IATA_MAP.get(r["from_city"], ""),
+                    "toIata": r["to_iata"] or CITY_IATA_MAP.get(r["to_city"], ""),
+                    "source": r["source"] or "seed",
+                    "createdAt": r["created_at"] or "",
+                    "availableDaysCount": avail_map.get(pair, 0),
+                    "flights": []
+                }
+            else:
+                if (r["source"] or "") == "custom":
+                    grouped[pair]["source"] = "custom"
+                if r["created_at"] and not grouped[pair]["createdAt"]:
+                    grouped[pair]["createdAt"] = r["created_at"]
+            f_no = r["flight_no"] or ""
+            if f_no and f_no != "OFFICIAL":
+                grouped[pair]["flights"].append({
+                    "flightNo": f_no,
+                    "depTime": r["dep_time"] or "",
+                    "arrTime": r["arr_time"] or "",
+                    "aircraft": r["aircraft"] or "",
+                    "stopover": r["stopover"] or "直飞"
+                })
+
+        result = []
+        for item in grouped.values():
+            item["flightCount"] = len(item["flights"])
+            if kw:
+                hay = " ".join([
+                    item["from"], item["to"], item["fromIata"], item["toIata"],
+                    " ".join(f["flightNo"] for f in item["flights"])
+                ]).lower()
+                if kw not in hay:
+                    continue
+            result.append(item)
+
+        # 自定义新增优先排在前面，其次按出发城市、目的城市排序
+        result.sort(key=lambda x: (0 if x["source"] == "custom" else 1, x["from"], x["to"]))
+        return result
+    finally:
+        conn.close()
+
+def add_custom_flight_route(
+    from_city: str,
+    to_city: str,
+    from_iata: str,
+    to_iata: str,
+    flights: list[dict] | None = None,
+    source: str = "custom"
+) -> dict:
+    """将通过长龙官方接口验真的航线写入 flight_routes 表"""
+    now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    frm = str(from_city).strip()
+    to = str(to_city).strip()
+    f_code = str(from_iata).strip().upper()
+    t_code = str(to_iata).strip().upper()
+    if frm and f_code:
+        CITY_IATA_MAP[frm] = f_code
+        IATA_CITY_MAP.setdefault(f_code, frm)
+    if to and t_code:
+        CITY_IATA_MAP[to] = t_code
+        IATA_CITY_MAP.setdefault(t_code, to)
+
+    rows_to_insert = []
+    if flights:
+        for fl in flights:
+            f_no = str(fl.get("flightNo") or fl.get("flight_no") or "").strip() or "OFFICIAL"
+            dep_t = str(fl.get("dep") or fl.get("depTime") or fl.get("dep_time") or "").strip()
+            arr_t = str(fl.get("arr") or fl.get("arrTime") or fl.get("arr_time") or "").strip()
+            ac = str(fl.get("aircraft") or "A320").strip()
+            stop = str(fl.get("stopover") or "直飞").strip()
+            rows_to_insert.append((frm, to, f_code, t_code, f_no, dep_t, arr_t, "", ac, "", stop, "", source, now_str))
+    if not rows_to_insert:
+        rows_to_insert.append((frm, to, f_code, t_code, "OFFICIAL", "", "", "", "A320", "", "直飞", "", source, now_str))
+
+    conn = get_connection()
+    try:
+        with conn:
+            cur = conn.cursor()
+            cur.execute("SELECT COUNT(*) FROM flight_routes WHERE from_city = ? AND to_city = ?", (frm, to))
+            existed = int(cur.fetchone()[0] or 0) > 0
+            conn.executemany("""
+                INSERT OR REPLACE INTO flight_routes
+                (from_city, to_city, from_iata, to_iata, flight_no, dep_time, arr_time, duration, aircraft, frequency, stopover, season, source, created_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """, rows_to_insert)
+        return {"ok": True, "existed": existed, "inserted": len(rows_to_insert), "from": frm, "to": to, "fromIata": f_code, "toIata": t_code}
+    finally:
+        conn.close()
+
+def delete_flight_route(from_city: str, to_city: str) -> dict:
+    """删除指定方向的航线记录，并同步清理该方向的放票日历与余票缓存"""
+    frm = str(from_city).strip()
+    to = str(to_city).strip()
+    conn = get_connection()
+    try:
+        with conn:
+            cur = conn.cursor()
+            cur.execute("SELECT COUNT(*) FROM flight_routes WHERE from_city = ? AND to_city = ?", (frm, to))
+            cnt = int(cur.fetchone()[0] or 0)
+            cur.execute("DELETE FROM flight_routes WHERE from_city = ? AND to_city = ?", (frm, to))
+            cur.execute("DELETE FROM flight_calendar WHERE from_city = ? AND to_city = ?", (frm, to))
+            cur.execute("DELETE FROM seat_queries WHERE from_city = ? AND to_city = ?", (frm, to))
+        return {"ok": True, "deleted": cnt, "from": frm, "to": to}
+    finally:
+        conn.close()
+
+def get_supported_cities_catalog() -> list[dict]:
+    """返回全国支持的城市及三字码目录（合并内置字典与数据库自定义城市）"""
+    merged = dict(CITY_IATA_MAP)
+    conn = get_connection()
+    try:
+        cur = conn.cursor()
+        cur.execute("SELECT DISTINCT from_city, from_iata FROM flight_routes WHERE from_iata != ''")
+        for r in cur.fetchall():
+            if r[0] and r[1]:
+                merged.setdefault(r[0], str(r[1]).upper())
+        cur.execute("SELECT DISTINCT to_city, to_iata FROM flight_routes WHERE to_iata != ''")
+        for r in cur.fetchall():
+            if r[0] and r[1]:
+                merged.setdefault(r[0], str(r[1]).upper())
+    except Exception:
+        pass
+    finally:
+        conn.close()
+    return [{"city": c, "iata": code} for c, code in sorted(merged.items(), key=lambda kv: kv[0])]
 
 def get_monitor_tasks() -> list[dict]:
     """从数据库读取监控任务列表"""
