@@ -532,7 +532,10 @@ def keepalive_session(user_id: str = "") -> dict:
             prof["token"] = new_sess
             prof["cookie"] = f"SESSION={new_sess}"
             if isinstance(prof.get("headers"), dict):
-                prof["headers"]["Authorization"] = new_sess
+                if channel_id != 8:
+                    prof["headers"]["Authorization"] = new_sess
+                else:
+                    prof["headers"]["Authorization"] = ""
                 prof["headers"]["Cookie"] = f"SESSION={new_sess}"
         db.save_user_profile(prof, user_id=effective_user_id)
         return {"ok": True, "expired": False}
@@ -597,7 +600,10 @@ def refresh_access_token(refresh_token: str = "", user_id: str = "") -> dict:
                 prof["refresh_token"] = new_rt
                 prof["updated_at"] = now_str
                 if isinstance(prof.get("headers"), dict):
-                    prof["headers"]["Authorization"] = new_token
+                    if channel_id != 8:
+                        prof["headers"]["Authorization"] = new_token
+                    else:
+                        prof["headers"]["Authorization"] = ""
                     prof["headers"]["Cookie"] = f"SESSION={new_token}"
                 db.save_user_profile(prof, user_id=effective_user_id)
                 print(f"[+] 成功通过 refreshToken 自动续期凭证: {new_token[:10]}...")

@@ -323,7 +323,10 @@ class SecCardClient:
             curr_token = (getattr(self, "user_profile", None) or {}).get("token") or ""
             if new_sess != curr_token:
                 self.headers["Cookie"] = f"SESSION={new_sess}"
-                if "Authorization" in self.headers and self.headers["Authorization"]:
+                is_app = int(self.template.get("SaleChannel") or 8) == 8
+                if is_app:
+                    self.headers["Authorization"] = ""
+                elif "Authorization" in self.headers and self.headers["Authorization"]:
                     self.headers["Authorization"] = new_sess
                 import db
                 prof = getattr(self, "user_profile", None) or {}
@@ -726,9 +729,9 @@ class SecCardClient:
         if cached and not force and (time.time() - cached.get("ts", 0) < 1800):
             return cached["sec_card_type"], cached["official_psg"]
 
-        channel = int(self.template.get("SaleChannel") or 76)
+        channel = int(self.template.get("SaleChannel") or 8)
         if channel not in (76, 8):
-            channel = 76
+            channel = 8
 
         sec_card_type = cached["sec_card_type"] if cached else 1
         official_psg = cached["official_psg"] if cached else None
@@ -795,9 +798,9 @@ class SecCardClient:
                 "errorMsg": "当前账号未绑定有效的畅飞卡 (缺少 secCardGrantTid)，请重新登录授权"
             }
 
-        channel = int(self.template.get("SaleChannel") or 76)
+        channel = int(self.template.get("SaleChannel") or 8)
         if channel not in (76, 8):
-            channel = 76
+            channel = 8
 
         # 2. 获取畅飞卡类型与绑定乘机人真实档案 (优先命中 30 分钟内存预缓存，0 额外请求！)
         sec_card_type, official_psg = self.preload_card_and_passenger(force=False)
@@ -1008,7 +1011,27 @@ class SecCardClient:
             "insuranceCode": ""
         }
 
-        print(f"[*] 正在向长龙提交畅飞卡锁单占座请求: {dep_code} ➔ {arr_code} {flight_num} ({cabin_name}舱) {dep_time_iso} 乘机人: {psg_name} 卡券TID: {scg_tid} 应付总额: ¥{total_amount}...")
+        print(f"[*] 正在向长龙提交畅飞卡锁单占座请求: {dep_code} ➔ {arr_code} {flight_num} ({cabin_name}舱) {dep_time_iso} 乘机人: {psg_name} 卡券TID: {scg_tid} 应付总额: ¥{total_amount} (SaleChannel={channel})...")
+
+        # 对齐长龙官方 iOS App 5.1.2 全链路协议：提单前必先调用 OrderService_ReserveValidateHandler 完成前置校验
+        # 避免服务端因未走前置校验直接拦截返回 100005（请先进行微信认证后再提交订票订单）
+        if channel == 8:
+            try:
+                val_res = self.call_api_raw("OrderService_ReserveValidateHandler", order_params)
+                val_code = val_res.get("ErrorCode", -1)
+                val_obj = val_res.get("Result")
+                if isinstance(val_obj, str):
+                    try:
+                        val_obj = json.loads(val_obj)
+                    except Exception:
+                        val_obj = {}
+                if val_code == 0 and isinstance(val_obj, dict):
+                    need_val = bool(val_obj.get("IsNeedValidate"))
+                    print(f"[*] 下单前置校验 OrderService_ReserveValidateHandler 通过 (IsNeedValidate={need_val})")
+                else:
+                    print(f"[!] 下单前置校验提示 (code={val_code}): {val_res.get('ErrorMsg') or val_res}")
+            except Exception as val_ex:
+                print(f"[!] 下单前置校验异常(将继续尝试提单): {val_ex}")
 
         # 针对 10:00 放票高峰期长龙网关并发排队返回 "下单人数较多，请稍后重试" (ErrorCode=1)，自动微退避连狙最多 4 次！
         raw_res = {}
