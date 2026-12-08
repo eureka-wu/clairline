@@ -339,7 +339,7 @@ const patrolState = ref({
 const sniperState = ref({
   running: false,
   enabled: false,
-  interval_seconds: 5,
+  interval_seconds: 30,
   total_checks: 0,
   last_summary: '',
   last_locked_order: null
@@ -528,8 +528,8 @@ if (typeof window !== 'undefined') {
 
 const updateInfo = ref({
   has_update: false,
-  current_version: 'v2.2.1',
-  latest_version: 'v2.2.1',
+  current_version: 'v2.2.2',
+  latest_version: 'v2.2.2',
   release_name: '',
   release_notes: '',
   quark_url: 'https://pan.quark.cn/s/bb609cfbd1a8',
@@ -556,9 +556,9 @@ async function runCheckUpdate(manual = false) {
     } else if (manual) {
       updateInfo.value = {
         has_update: false,
-        current_version: 'v2.2.1',
-        latest_version: 'v2.2.1',
-        release_name: '长龙畅飞助手 · 抢票专版 v2.2.1',
+        current_version: 'v2.2.2',
+        latest_version: 'v2.2.2',
+        release_name: '长龙畅飞助手 · 抢票专版 v2.2.2',
         release_notes: '当前已是最新发布版本，暂无新版本发布。',
         quark_url: 'https://pan.quark.cn/s/bb609cfbd1a8',
         page_url: 'https://github.com/eureka-wu/clairline/releases'
@@ -569,9 +569,9 @@ async function runCheckUpdate(manual = false) {
     if (manual) {
       updateInfo.value = {
         has_update: false,
-        current_version: 'v2.2.1',
-        latest_version: 'v2.2.1',
-        release_name: '长龙畅飞助手 · 抢票专版 v2.2.1',
+        current_version: 'v2.2.2',
+        latest_version: 'v2.2.2',
+        release_name: '长龙畅飞助手 · 抢票专版 v2.2.2',
         release_notes: '当前已是最新发布版本。',
         quark_url: 'https://pan.quark.cn/s/bb609cfbd1a8',
         page_url: 'https://github.com/eureka-wu/clairline/releases'

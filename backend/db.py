@@ -944,16 +944,16 @@ def _normalize_hhmm(val: str, default: str = "10:00") -> str:
     return default
 
 def get_patrol_switches() -> dict:
-    """读取重点巡检、秒级盯盘与全量普查的启用开关、放票时刻及间隔状态"""
+    """读取重点巡检、秒级盯盘与全量普查的启用开关、放票时刻及间隔状态（防风控下限 30 秒）"""
     cfg = get_patrol_config()
     try:
-        sec_iv = float(cfg.get("sec_monitor_interval", "6") or 6)
+        sec_iv = float(cfg.get("sec_monitor_interval", "30") or 30)
     except Exception:
-        sec_iv = 6.0
+        sec_iv = 30.0
     return {
         "hot_enabled": cfg.get("hot_patrol_enabled", "0") in ("1", "true", "True"),
         "sec_enabled": cfg.get("sec_monitor_enabled", "0") in ("1", "true", "True"),
-        "sec_interval": max(1.0, min(7200.0, sec_iv)),
+        "sec_interval": max(30.0, min(7200.0, sec_iv)),
         "sec_release_time": _normalize_hhmm(cfg.get("sec_release_time", "10:00"), "10:00"),
         "sec_night_pause": cfg.get("sec_night_pause", "1") not in ("0", "false", "False"),
         "all_enabled": cfg.get("all_patrol_enabled", "0") in ("1", "true", "True"),
@@ -977,7 +977,7 @@ def set_patrol_switches(
         updates["sec_monitor_enabled"] = "1" if sec_enabled else "0"
     if sec_interval is not None:
         try:
-            iv = max(1.0, min(7200.0, float(sec_interval)))
+            iv = max(30.0, min(7200.0, float(sec_interval)))
             updates["sec_monitor_interval"] = str(int(iv) if iv.is_integer() else round(iv, 1))
         except Exception:
             pass

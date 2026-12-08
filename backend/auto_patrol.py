@@ -105,7 +105,7 @@ PATROL_STATE = {
 SNIPER_STATE = {
     "running": False,
     "enabled": False,
-    "interval_seconds": 6.0,
+    "interval_seconds": 30.0,
     "release_time": "10:00",
     "night_pause": True,
     "bjt_time": "",
@@ -912,7 +912,7 @@ def run_sniper_daemon_loop():
     while True:
         try:
             switches = db.get_patrol_switches()
-            interval_sec = float(switches.get("sec_interval", 6.0) or 6.0)
+            interval_sec = max(30.0, float(switches.get("sec_interval", 30.0) or 30.0))
             release_hm = switches.get("sec_release_time", "10:00") or "10:00"
             night_pause = switches.get("sec_night_pause", True)
             raw_active_routes = db.get_active_auto_grab_routes()
@@ -1106,7 +1106,7 @@ def run_sniper_daemon_loop():
                     break
                 if hit_waf_cooldown == 0 and made_network_check:
                     latest_sw = db.get_patrol_switches()
-                    new_iv = float(latest_sw.get("sec_interval", interval_sec) or interval_sec)
+                    new_iv = max(30.0, float(latest_sw.get("sec_interval", interval_sec) or interval_sec))
                     if new_iv < interval_sec and slept >= max(0.35, new_iv - elapsed):
                         break
 

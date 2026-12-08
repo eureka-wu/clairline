@@ -85,7 +85,7 @@
                   type="button"
                   class="btn-gear-toggle"
                   :class="{ active: showAdvanced || isCustomInterval }"
-                  title="展开高级微调（支持 1~7200 秒自定义间隔；已默认开启：北京时间 10:00 放票冲刺 + 凌晨休眠防封）"
+                  title="展开高级微调（支持 30~7200 秒自定义间隔；已默认开启：北京时间 10:00 放票冲刺 + 凌晨休眠防封）"
                   @click="showAdvanced = !showAdvanced"
                 >{{ isCustomInterval ? `⚙️ ${secIntervalSeconds}s` : '⚙️ 高级' }}</button>
               </div>
@@ -98,18 +98,18 @@
                 <input type="time" v-model="secReleaseTime" class="input-release-time" @change="autoSaveSwitches()">
               </div>
 
-              <div class="release-time-box" title="支持输入 1 ~ 7200 秒（最高 2 小时，已禁用鼠标滚轮防误触）">
-                <span class="release-tag">自定义间隔(1~7200s)</span>
+              <div class="release-time-box" title="为防触发长龙账号风控，支持输入 30 ~ 7200 秒（最低 30 秒，最高 2 小时，已禁用鼠标滚轮防误触）">
+                <span class="release-tag">自定义间隔(30~7200s)</span>
                 <input
                   type="number"
                   v-model.number="secIntervalSeconds"
-                  min="1"
+                  min="30"
                   max="7200"
                   step="1"
                   class="input-seconds"
                   style="width: 62px;"
                   @wheel.prevent
-                  @change="autoSaveSwitches(`已切换为 ${secIntervalSeconds}s 自定义间隔`)"
+                  @change="handleCustomIntervalChange"
                 >
                 <span>秒</span>
               </div>
@@ -474,7 +474,7 @@ const props = defineProps({
   },
   sniperState: {
     type: Object,
-    default: () => ({ running: false, enabled: false, interval_seconds: 5, total_checks: 0, last_summary: '' })
+    default: () => ({ running: false, enabled: false, interval_seconds: 30, total_checks: 0, last_summary: '' })
   },
   routes: {
     type: Array,
@@ -489,17 +489,15 @@ const routes = ref([]);
 const patrolTimes = ref(['09:00', '20:00']);
 const switches = ref({ hot_enabled: false, all_enabled: false, sec_enabled: true });
 const hotIntervalMinutes = ref(25);
-const secIntervalSeconds = ref(6);
+const secIntervalSeconds = ref(30);
 const secReleaseTime = ref('10:00');
 const secNightPause = ref(true);
 const showAdvanced = ref(false);
 const autoSaving = ref(false);
 
 const speedPresets = [
-  { sec: 3, label: '🚀 3s', tip: '短时高频冲刺抢票（10:00滚动放票窗口会自动提速至 ~1.6s）' },
-  { sec: 6, label: '🛡️ 6s', tip: '推荐标准档（10:00放票点自动极速冲刺）' },
-  { sec: 30, label: '🌿 30s', tip: '半分钟稳健巡航捡漏' },
-  { sec: 300, label: '🐢 300s', tip: '5分钟超低频全天挂机养号（到10:00放票点依然会自动切入 ~1.6s 冲刺！）' }
+  { sec: 30, label: '🌿 30s', tip: '推荐防风控稳健巡航捡漏（10:00放票点自动卡点冲刺）' },
+  { sec: 300, label: '🐢 300s', tip: '5分钟超低频全天挂机养号（到10:00放票点依然会自动卡点冲刺！）' }
 ];
 
 const isCustomInterval = computed(() =>
@@ -716,7 +714,7 @@ async function loadData() {
         sec_enabled: !!swRes.switches.sec_enabled
       };
       if (swRes.switches.sec_interval) {
-        secIntervalSeconds.value = Number(swRes.switches.sec_interval) || 6;
+        secIntervalSeconds.value = Math.max(30, Number(swRes.switches.sec_interval) || 30);
       }
       if (swRes.switches.sec_release_time) {
         secReleaseTime.value = swRes.switches.sec_release_time;
@@ -849,7 +847,7 @@ function debouncedSaveRoutes() {
 }
 
 async function autoSaveSwitches(toastMsg = '') {
-  const safeSec = Math.max(1, Math.min(7200, Number(secIntervalSeconds.value) || 6));
+  const safeSec = Math.max(30, Math.min(7200, Number(secIntervalSeconds.value) || 30));
   secIntervalSeconds.value = safeSec;
   const cleanRelTime = (secReleaseTime.value || '10:00').trim() || '10:00';
   autoSaving.value = true;
@@ -873,9 +871,22 @@ async function autoSaveSwitches(toastMsg = '') {
   }
 }
 
+function handleCustomIntervalChange() {
+  const raw = Number(secIntervalSeconds.value);
+  if (!Number.isFinite(raw) || raw < 30) {
+    secIntervalSeconds.value = 30;
+    autoSaveSwitches('为防止触发长龙账号风控，查票间隔最低为 30 秒，已自动设为 30s');
+    return;
+  }
+  const clamped = Math.min(7200, Math.round(raw));
+  secIntervalSeconds.value = clamped;
+  autoSaveSwitches(`已切换为 ${clamped}s 自定义间隔`);
+}
+
 function selectIntervalPreset(sec) {
-  secIntervalSeconds.value = sec;
-  autoSaveSwitches(`已切换为 ${sec}s 查票间隔`);
+  const safeSec = Math.max(30, Number(sec) || 30);
+  secIntervalSeconds.value = safeSec;
+  autoSaveSwitches(`已切换为 ${safeSec}s 查票间隔`);
 }
 
 async function autoSaveWebhook() {

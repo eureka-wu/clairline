@@ -122,7 +122,7 @@
         >
           <span class="btn-icon-wrap icon-tag" v-html="ICONS.tag"></span>
           <span class="btn-label-text">
-            {{ updateInfo?.has_update ? `新版 ${updateInfo.latest_version}` : (updateInfo?.current_version || 'v2.2.1') }}
+            {{ updateInfo?.has_update ? `新版 ${updateInfo.latest_version}` : (updateInfo?.current_version || 'v2.2.2') }}
           </span>
         </button>
 
@@ -158,7 +158,7 @@ const props = defineProps({
   },
   sniperState: {
     type: Object,
-    default: () => ({ running: false, enabled: false, interval_seconds: 5, total_checks: 0 })
+    default: () => ({ running: false, enabled: false, interval_seconds: 30, total_checks: 0 })
   },
   authStatus: {
     type: Object,
@@ -166,7 +166,7 @@ const props = defineProps({
   },
   updateInfo: {
     type: Object,
-    default: () => ({ has_update: false, current_version: 'v2.2.1' })
+    default: () => ({ has_update: false, current_version: 'v2.2.2' })
   }
 });
 
@@ -180,7 +180,7 @@ const headerLabel = computed(() => {
     return `监控中 ${completed}/${safeTotal}${pct}`;
   }
   if (props.sniperState?.running) {
-    return `秒级盯盘 (${props.sniperState.interval_seconds || 5}s · ${props.sniperState.total_checks || 0}次)`;
+    return `秒级盯盘 (${props.sniperState.interval_seconds || 30}s · ${props.sniperState.total_checks || 0}次)`;
   }
   return '航线监控';
 });
