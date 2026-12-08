@@ -122,7 +122,7 @@
         >
           <span class="btn-icon-wrap icon-tag" v-html="ICONS.tag"></span>
           <span class="btn-label-text">
-            {{ updateInfo?.has_update ? `新版 ${updateInfo.latest_version}` : (updateInfo?.current_version || 'v2.2.0') }}
+            {{ updateInfo?.has_update ? `新版 ${updateInfo.latest_version}` : (updateInfo?.current_version || 'v2.2.1') }}
           </span>
         </button>
 
@@ -166,7 +166,7 @@ const props = defineProps({
   },
   updateInfo: {
     type: Object,
-    default: () => ({ has_update: false, current_version: 'v2.2.0' })
+    default: () => ({ has_update: false, current_version: 'v2.2.1' })
   }
 });
 
