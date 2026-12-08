@@ -127,7 +127,14 @@ class SecCardClient:
 
         if custom_headers and isinstance(custom_headers, dict) and len(custom_headers) >= 3:
             self.headers = dict(custom_headers)
-            if token and "Authorization" not in self.headers and not is_app:
+            if is_app:
+                # 对齐官方 iOS App 5.1.2/1.0.256：App 通道仅靠 Cookie SESSION 鉴权，Authorization 必须置空
+                # 否则长龙网关易误判为微信/H5 渠道而在下单时返回 100005（请先进行微信认证）
+                self.headers["Authorization"] = ""
+                self.headers.pop("authorization", None)
+                self.headers["AppVersion"] = "5.1.2"
+                self.headers["SubVersion"] = "1.0.256"
+            elif token and "Authorization" not in self.headers:
                 self.headers["Authorization"] = token
             if token and "Cookie" not in self.headers:
                 self.headers["Cookie"] = f"SESSION={token}"
@@ -135,8 +142,8 @@ class SecCardClient:
             self.headers = {
                 "Host": "www.loongair.cn",
                 "Accept": "*/*",
-                "AppVersion": "5.1.1",
-                "SubVersion": "1.0.239",
+                "AppVersion": "5.1.2",
+                "SubVersion": "1.0.256",
                 "Accept-Language": "zh-CN,zh-Hans;q=0.9",
                 "User-Agent": "Mozilla/5.0 (iPhone; CPU iPhone OS 18_7 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148 Provider/finogeeks (iPhone; miniprogram; FinChat; runtimeSdkVersion/2.51.11)",
                 "Content-Type": "application/x-www-form-urlencoded; charset=UTF-8",

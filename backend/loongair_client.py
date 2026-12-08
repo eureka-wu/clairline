@@ -46,19 +46,19 @@ def get_device_info() -> str:
 
 
 def build_app_headers(session_id: str = "") -> Dict[str, str]:
-    """构造标准的长龙官方 iPhone App 请求头"""
+    """构造标准的长龙官方 iPhone App 请求头（与 iOS 5.1.2 / 1.0.256 实机一致：Cookie 鉴权，Authorization 置空）"""
     raw_token = session_id[len("SESSION="):] if session_id.startswith("SESSION=") else session_id
     cookie_val = f"SESSION={raw_token}" if raw_token else ""
     return {
         "Host": "www.loongair.cn",
         "Accept": "*/*",
-        "AppVersion": "5.1.1",
-        "SubVersion": "1.0.239",
+        "AppVersion": "5.1.2",
+        "SubVersion": "1.0.256",
         "Accept-Language": "zh-CN,zh-Hans;q=0.9",
         "User-Agent": APP_USER_AGENT,
         "Content-Type": "application/x-www-form-urlencoded; charset=UTF-8",
         "Cookie": cookie_val,
-        "Authorization": raw_token
+        "Authorization": ""
     }
 
 
@@ -81,12 +81,12 @@ def _call_api(method: str, params: dict, headers: dict, timeout: float = 6.0) ->
         req_headers = {
             "Host": "www.loongair.cn",
             "Accept": "*/*",
-            "AppVersion": str(headers.get("AppVersion") or "5.1.1"),
-            "SubVersion": str(headers.get("SubVersion") or "1.0.239"),
+            "AppVersion": "5.1.2",
+            "SubVersion": "1.0.256",
             "Accept-Language": "zh-CN,zh-Hans;q=0.9",
             "User-Agent": headers.get("user-agent") or headers.get("User-Agent") or APP_USER_AGENT,
             "Content-Type": "application/x-www-form-urlencoded; charset=UTF-8",
-            "Authorization": token,
+            "Authorization": "",
             "Cookie": cookie,
         }
     else:
@@ -324,7 +324,7 @@ def send_sms_verify_code(mobile: str, check_param: str) -> dict:
             "channel": "APP",
             "deviceInfo": get_device_info(),
             "clientInfo": "App",
-            "appVersion": "1.0.239"
+            "appVersion": "1.0.256"
         },
         "SaleChannel": 8,
         "saleChannel": 8,
@@ -376,7 +376,7 @@ def login_by_mobile_code(mobile: str, code: str, verify_id: str) -> dict:
             "channel": "APP",
             "deviceInfo": get_device_info(),
             "clientInfo": "App",
-            "appVersion": "1.0.239"
+            "appVersion": "1.0.256"
         },
         "SaleChannel": 8,
         "saleChannel": 8,
@@ -570,7 +570,7 @@ def refresh_access_token(refresh_token: str = "", user_id: str = "") -> dict:
             "channel": "APP" if channel_id == 8 else "WECHAT_MINI_PROGRAM",
             "deviceInfo": get_device_info() if channel_id == 8 else "microsoft,windows10",
             "clientInfo": "App" if channel_id == 8 else "小程序",
-            "appVersion": "1.0.239" if channel_id == 8 else "2.4.77"
+            "appVersion": "1.0.256" if channel_id == 8 else "2.4.77"
         },
         "SaleChannel": channel_id,
         "saleChannel": channel_id,
