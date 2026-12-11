@@ -9,24 +9,38 @@
           :model-value="origin"
           filterable
           :filter-method="filterOriginMethod"
-          placeholder="搜索出发地..."
+          placeholder="搜索出发地 (如 bj / sh)..."
           class="custom-el-select city-select-el"
           @change="onOriginChange"
+          @visible-change="(v) => { if (!v) originQuery = ''; }"
         >
-          <el-option :label="`全部出发地 (全国 ${allOriginCities.length} 城)`" value="全部">
+          <el-option v-if="!originQuery.trim()" :label="`全部出发地 (全国 ${allOriginCities.length} 城)`" value="全部">
             <span style="font-weight:800; color:#0284c7;">全部出发地 (全国 {{ allOriginCities.length }} 城)</span>
           </el-option>
           <el-option
             v-for="c in filteredOrigins"
             :key="c"
-            :label="`${c} (${CITY_METADATA[c]?.province || ''})`"
+            :label="`${c} (${getCityBriefMeta(c).province || ''})`"
             :value="c"
           >
             <div style="display:flex; justify-content:space-between; align-items:center; width:100%;">
               <span style="font-weight:700;">{{ c }}</span>
-              <span style="font-size:0.75rem; color:#64748b;">{{ CITY_METADATA[c]?.province || '' }}</span>
+              <span style="font-size:0.75rem; color:#64748b;">
+                {{ getCityBriefMeta(c).province }}{{ getCityBriefMeta(c).code ? ` · ${getCityBriefMeta(c).code}` : '' }}
+              </span>
             </div>
           </el-option>
+          <template #empty>
+            <div class="city-empty-hint">
+              <template v-if="unlistedOriginHints.length > 0">
+                <div class="city-empty-title">识别到「{{ unlistedOriginHints.map(h => `${h.city}(${h.code})`).join(' / ') }}」</div>
+                <div class="city-empty-sub">当前航线库暂无该城市出发直飞，可在「航线管理」验真添加</div>
+              </template>
+              <template v-else>
+                <div class="city-empty-sub">未找到匹配城市，支持中文、首字母(如 bj / sh)或三字码</div>
+              </template>
+            </div>
+          </template>
         </el-select>
 
         <!-- 城市互换按钮 -->
@@ -44,24 +58,38 @@
           :model-value="destination"
           filterable
           :filter-method="filterDestMethod"
-          :placeholder="`全部直飞 (${availableDests.length}城可飞)`"
+          :placeholder="`全部直飞 (${availableDests.length}城可飞 · 支持拼音)`"
           class="custom-el-select city-select-el"
-          @change="$emit('update:destination', $event)"
+          @change="onDestChange"
+          @visible-change="(v) => { if (!v) destQuery = ''; }"
         >
-          <el-option :label="`全部直飞 (${availableDests.length}城可飞)`" value="全部">
+          <el-option v-if="!destQuery.trim()" :label="`全部直飞 (${availableDests.length}城可飞)`" value="全部">
             <span style="font-weight:800; color:#0284c7;">全部直飞 ({{ availableDests.length }}城可飞)</span>
           </el-option>
           <el-option
             v-for="c in filteredDests"
             :key="c"
-            :label="`${c} (${CITY_METADATA[c]?.province || ''})`"
+            :label="`${c} (${getCityBriefMeta(c).province || ''})`"
             :value="c"
           >
             <div style="display:flex; justify-content:space-between; align-items:center; width:100%;">
               <span style="font-weight:700;">{{ c }}</span>
-              <span style="font-size:0.75rem; color:#64748b;">{{ CITY_METADATA[c]?.province || '' }}</span>
+              <span style="font-size:0.75rem; color:#64748b;">
+                {{ getCityBriefMeta(c).province }}{{ getCityBriefMeta(c).code ? ` · ${getCityBriefMeta(c).code}` : '' }}
+              </span>
             </div>
           </el-option>
+          <template #empty>
+            <div class="city-empty-hint">
+              <template v-if="unlistedDestHints.length > 0">
+                <div class="city-empty-title">识别到「{{ unlistedDestHints.map(h => `${h.city}(${h.code})`).join(' / ') }}」</div>
+                <div class="city-empty-sub">{{ origin === '全部' ? '当前航线库暂无该城市直飞' : `${origin} 暂未收录直飞该城市航线` }}，可在「航线管理」验真添加</div>
+              </template>
+              <template v-else>
+                <div class="city-empty-sub">未找到匹配目的地，支持中文、首字母(如 bj / sh)或三字码</div>
+              </template>
+            </div>
+          </template>
         </el-select>
       </div>
         <!-- 桌面端：全网普查一级入口（仅登录后显示，紧贴筛选栏第一行最右侧） -->
@@ -167,9 +195,9 @@
 
 <script setup>
 import { ref, computed } from 'vue';
-import { CITY_METADATA } from '../data/city-meta.js';
 import { DIRECT_MAP } from '../data/routes-network.js';
 import { ICONS } from '../data/icons.js';
+import { filterAndRankCities, recognizeUnlistedCities, getCityBriefMeta } from '../data/city-search.js';
 
 const props = defineProps({
   origin: {
@@ -282,16 +310,11 @@ const allOriginCities = computed(() => {
     .sort((a, b) => (map[b] || []).length - (map[a] || []).length);
 });
 
-// 支持拼音/中文/省份搜索的出发城市
-const filteredOrigins = computed(() => {
-  const q = originQuery.value.trim().toLowerCase();
-  if (!q) return allOriginCities.value;
-  return allOriginCities.value.filter(c => {
-    const meta = CITY_METADATA[c] || {};
-    const pinyin = meta.pinyin || '';
-    const prov = meta.province || '';
-    return c.includes(q) || pinyin.toLowerCase().includes(q) || prov.includes(q) || (meta.code || '').toLowerCase().includes(q);
-  });
+// 支持简拼(bj/sh)/全拼/中文/省份/三字码智能权重排序搜索的出发城市
+const filteredOrigins = computed(() => filterAndRankCities(allOriginCities.value, originQuery.value));
+const unlistedOriginHints = computed(() => {
+  if (!originQuery.value.trim() || filteredOrigins.value.length > 0) return [];
+  return recognizeUnlistedCities(originQuery.value, allOriginCities.value, 2);
 });
 
 // 当前出发地可直达的目的地列表 (严格级联)
@@ -307,33 +330,34 @@ const availableDests = computed(() => {
   return map[props.origin] || [];
 });
 
-// 支持拼音搜索的目的地
-const filteredDests = computed(() => {
-  const q = destQuery.value.trim().toLowerCase();
-  if (!q) return availableDests.value;
-  return availableDests.value.filter(c => {
-    const meta = CITY_METADATA[c] || {};
-    const pinyin = meta.pinyin || '';
-    const prov = meta.province || '';
-    return c.includes(q) || pinyin.toLowerCase().includes(q) || prov.includes(q) || (meta.code || '').toLowerCase().includes(q);
-  });
+// 支持简拼(bj/sh)/全拼/中文/省份/三字码智能权重排序搜索的目的地
+const filteredDests = computed(() => filterAndRankCities(availableDests.value, destQuery.value));
+const unlistedDestHints = computed(() => {
+  if (!destQuery.value.trim() || filteredDests.value.length > 0) return [];
+  return recognizeUnlistedCities(destQuery.value, availableDests.value, 2);
 });
 
 function filterOriginMethod(query) {
-  originQuery.value = query;
+  originQuery.value = query || '';
 }
 
 function filterDestMethod(query) {
-  destQuery.value = query;
+  destQuery.value = query || '';
 }
 
 function onOriginChange(newOrigin) {
+  originQuery.value = '';
   emit('update:origin', newOrigin);
   const map = dynamicDirectMap.value;
   const nextDests = (newOrigin === '全部') ? availableDests.value : (map[newOrigin] || []);
   if (!nextDests.includes(props.destination)) {
     emit('update:destination', '全部');
   }
+}
+
+function onDestChange(newDest) {
+  destQuery.value = '';
+  emit('update:destination', newDest);
 }
 
 function swapCity() {
@@ -465,5 +489,23 @@ function swapCity() {
     width: 12px;
     height: 12px;
   }
+}
+
+.city-empty-hint {
+  padding: 12px 14px;
+  text-align: center;
+  line-height: 1.45;
+}
+
+.city-empty-title {
+  font-size: 0.8rem;
+  font-weight: 700;
+  color: #0f172a;
+  margin-bottom: 3px;
+}
+
+.city-empty-sub {
+  font-size: 0.72rem;
+  color: #64748b;
 }
 </style>

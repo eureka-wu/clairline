@@ -465,6 +465,7 @@ import {
   triggerPatrol,
   resetGrabStatus
 } from '../api/patrol.js';
+import { filterAndRankCities } from '../data/city-search.js';
 
 const props = defineProps({
   visible: Boolean,
@@ -553,29 +554,11 @@ const availableOrigins = computed(() => {
     .sort((a, b) => (map[b] || []).length - (map[a] || []).length);
 });
 
-const filteredOrigins = computed(() => {
-  const q = originQuery.value.trim().toLowerCase();
-  if (!q) return availableOrigins.value;
-  return availableOrigins.value.filter(c => {
-    const meta = CITY_METADATA[c] || {};
-    const pinyin = meta.pinyin || '';
-    const prov = meta.province || '';
-    return c.includes(q) || pinyin.toLowerCase().includes(q) || prov.includes(q) || (meta.code || '').toLowerCase().includes(q);
-  });
-});
+const filteredOrigins = computed(() => filterAndRankCities(availableOrigins.value, originQuery.value));
 
 const availableDestsForNew = computed(() => dynamicDirectMap.value[newFrom.value] || []);
 
-const filteredDests = computed(() => {
-  const q = destQuery.value.trim().toLowerCase();
-  if (!q) return availableDestsForNew.value;
-  return availableDestsForNew.value.filter(c => {
-    const meta = CITY_METADATA[c] || {};
-    const pinyin = meta.pinyin || '';
-    const prov = meta.province || '';
-    return c.includes(q) || pinyin.toLowerCase().includes(q) || prov.includes(q) || (meta.code || '').toLowerCase().includes(q);
-  });
-});
+const filteredDests = computed(() => filterAndRankCities(availableDestsForNew.value, destQuery.value));
 
 const currentRouteDisplay = computed(() => {
   const cr = props.patrolState.current_route;

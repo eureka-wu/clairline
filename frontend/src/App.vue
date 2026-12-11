@@ -120,10 +120,11 @@
       @close="showGlobalPayModal = false"
     />
 
-    <!-- 航线详情与接驳规划抽屉 -->
+    <!-- 航线详情与接驳规划抽屉（支持去程/返程一键切换对照） -->
     <RouteDetailDrawer 
       :visible="drawerVisible"
-      :route="selectedRoute"
+      :route="activeDrawerRoute"
+      :return-route="activeDrawerReturnRoute"
       :seat-cache="seatCache"
       @close="drawerVisible = false"
       @click-date="handleDateClick"
@@ -511,6 +512,16 @@ function startPatrolPolling() {
 // 模态框与抽屉
 const drawerVisible = ref(false);
 const selectedRoute = ref({});
+const activeDrawerRoute = computed(() => {
+  const cur = selectedRoute.value;
+  if (!cur?.from || !cur?.to) return cur || {};
+  return availableRoutes.value.find(r => r.from === cur.from && r.to === cur.to) || cur;
+});
+const activeDrawerReturnRoute = computed(() => {
+  const cur = activeDrawerRoute.value;
+  if (!cur?.from || !cur?.to) return null;
+  return availableRoutes.value.find(r => r.from === cur.to && r.to === cur.from) || null;
+});
 const patrolModalVisible = ref(false);
 const routeManageVisible = ref(false);
 const authModalVisible = ref(false);
