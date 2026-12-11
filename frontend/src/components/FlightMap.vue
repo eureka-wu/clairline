@@ -5,25 +5,42 @@
       <el-select 
         :model-value="origin"
         filterable
-        placeholder="搜索聚焦城市/枢纽..."
-        style="width: 210px;"
+        :filter-method="filterMapCityMethod"
+        placeholder="搜索城市 (支持 bj / sh / 拼音)..."
+        style="width: 228px;"
         class="custom-map-el-select"
-        @change="$emit('update:origin', $event)"
+        @change="onMapOriginChange"
+        @visible-change="onMapSelectVisibleChange"
       >
-        <el-option label="全部航网漫游" value="全部">
+        <el-option v-if="!mapCityQuery.trim()" label="全部航网漫游" value="全部">
           <span style="font-weight:800; color:#0284c7;">全部航网漫游 ({{ totalRouteCount }}条)</span>
         </el-option>
         <el-option 
-          v-for="c in hubCities" 
+          v-for="c in filteredMapCities" 
           :key="c" 
-          :label="`${c} (${CITY_METADATA[c]?.province || '基地'})`"
+          :label="`${c} (${getCityBriefMeta(c).province || '通航'})`"
           :value="c"
         >
-          <div style="display:flex; justify-content:space-between; align-items:center;">
+          <div style="display:flex; justify-content:space-between; align-items:center; width:100%;">
             <span style="font-weight:700;">{{ c }}</span>
-            <span style="font-size:0.75rem; color:#64748b;">{{ CITY_METADATA[c]?.province }}</span>
+            <span style="font-size:0.75rem; color:#64748b;">
+              {{ getCityBriefMeta(c).province }}{{ getCityBriefMeta(c).code ? ` · ${getCityBriefMeta(c).code}` : '' }}
+            </span>
           </div>
         </el-option>
+        <template #empty>
+          <div class="city-search-empty-tip">
+            <template v-if="unlistedMapHints.length > 0">
+              <div class="empty-tip-title">
+                识别到「{{ unlistedMapHints.map(h => `${h.city}(${h.code})`).join(' / ') }}」
+              </div>
+              <div class="empty-tip-sub">当前长龙航网暂未收录该城市直飞，可点顶栏「航线管理」验真添加</div>
+            </template>
+            <template v-else>
+              <div class="empty-tip-sub">未找到匹配城市，可尝试输入中文、首字母(如 bj / sh)或三字码</div>
+            </template>
+          </div>
+        </template>
       </el-select>
 
       <button type="button" class="btn-map-reset" @click="resetMapZoom" title="重置地图镜头视野">
@@ -58,7 +75,7 @@
         可兑 1~9 天 (散票)
       </div>
       <div class="legend-item legend-item-hint" style="font-size:0.7rem; color:#64748b;">
-        🖱️ 滚轮缩放 · 拖拽漫游 · 点击航线查详情
+        🖱️ 滚轮缩放 · 拖拽漫游 · 点击城市或航线看往返
       </div>
     </div>
 
@@ -130,6 +147,14 @@
             :stroke-width="r.width" 
             class="route-core-line" 
           />
+          <!-- 聚焦单城市时在弧线中点渲染轻量方向箭头，清晰区分去程与返程 -->
+          <polygon
+            v-if="showDirectionArrows && r.arrowTransform"
+            points="5.2,0 -3.4,-3.3 -1.6,0 -3.4,3.3"
+            :fill="r.color"
+            :transform="r.arrowTransform"
+            class="route-dir-arrow"
+          />
         </g>
       </g>
 
@@ -175,6 +200,7 @@
 import { ref, computed, reactive, onMounted, onUnmounted } from 'vue';
 import { CITY_METADATA } from '../data/city-meta.js';
 import { CHINA_PROVINCES } from '../data/china-geo.js';
+import { filterAndRankCities, recognizeUnlistedCities, getCityBriefMeta } from '../data/city-search.js';
 
 const props = defineProps({
   origin: {
@@ -193,6 +219,39 @@ const wrapperEl = ref(null);
 const svgEl = ref(null);
 
 const hubCities = ['杭州', '银川', '长春', '宁波', '温州', '广州', '成都', '武汉', '哈尔滨', '西安', '郑州', '深圳', '北京', '重庆', '阿勒泰', '喀什', '西双版纳', '三亚'];
+
+// 地图左上角下拉候选集：覆盖当前航网所有真实通航城市（按直飞航线数降序排列，核心枢纽优先）
+const mapCityQuery = ref('');
+const allMapCities = computed(() => {
+  const counts = new Map();
+  for (const r of props.availableRoutes || []) {
+    if (r?.from) counts.set(r.from, (counts.get(r.from) || 0) + 1);
+    if (r?.to) counts.set(r.to, (counts.get(r.to) || 0) + 1);
+  }
+  if (counts.size === 0) return hubCities;
+  return Array.from(counts.keys()).sort((a, b) => (counts.get(b) || 0) - (counts.get(a) || 0));
+});
+
+const filteredMapCities = computed(() => filterAndRankCities(allMapCities.value, mapCityQuery.value));
+const unlistedMapHints = computed(() => {
+  if (!mapCityQuery.value.trim() || filteredMapCities.value.length > 0) return [];
+  return recognizeUnlistedCities(mapCityQuery.value, allMapCities.value, 2);
+});
+
+function filterMapCityMethod(q) {
+  mapCityQuery.value = q || '';
+}
+
+function onMapOriginChange(val) {
+  mapCityQuery.value = '';
+  emit('update:origin', val);
+}
+
+function onMapSelectVisibleChange(visible) {
+  if (!visible) mapCityQuery.value = '';
+}
+
+const showDirectionArrows = computed(() => props.origin !== '全部');
 
 // 视口 ViewBox 基准视口
 const DEFAULT_VB_DESKTOP = { x: 25, y: 15, w: 950, h: 740 };
@@ -299,6 +358,14 @@ const renderedRoutes = computed(() => {
       width = 0.8;
     }
 
+    // 二次贝塞尔曲线 t=0.5 中点坐标与切线方向角 (B'(0.5) 方向严格等于 P2 - P0)
+    const mx = 0.25 * x1 + 0.5 * cx + 0.25 * x2;
+    const my = 0.25 * y1 + 0.5 * cy + 0.25 * y2;
+    const angleDeg = (Math.atan2(y2 - y1, x2 - x1) * 180) / Math.PI;
+    const arrowTransform = dist >= 26
+      ? `translate(${mx.toFixed(1)}, ${my.toFixed(1)}) rotate(${angleDeg.toFixed(1)})`
+      : '';
+
     return {
       id: `${r.from}-${r.to}`,
       from: r.from,
@@ -307,6 +374,7 @@ const renderedRoutes = computed(() => {
       color,
       width,
       isRecent,
+      arrowTransform,
       pathD: `M ${x1.toFixed(1)} ${y1.toFixed(1)} Q ${cx.toFixed(1)} ${cy.toFixed(1)} ${x2.toFixed(1)} ${y2.toFixed(1)}`,
       raw: r
     };
@@ -911,5 +979,37 @@ onUnmounted(() => {
   .legend-item-hint {
     display: none !important;
   }
+}
+
+/* 聚焦单城市时弧线中点方向箭头 */
+.route-dir-arrow {
+  stroke: #0b1120;
+  stroke-width: 0.75;
+  paint-order: stroke;
+  pointer-events: none;
+  transition: opacity 0.16s ease;
+  opacity: 0.94;
+}
+
+.flight-route-item:hover .route-dir-arrow {
+  opacity: 1;
+}
+
+.city-search-empty-tip {
+  padding: 12px 14px;
+  text-align: center;
+  line-height: 1.45;
+}
+
+.empty-tip-title {
+  font-size: 0.8rem;
+  font-weight: 700;
+  color: #0f172a;
+  margin-bottom: 3px;
+}
+
+.empty-tip-sub {
+  font-size: 0.72rem;
+  color: #64748b;
 }
 </style>

@@ -231,6 +231,7 @@
 import { ref, computed, watch } from 'vue';
 import { ICONS } from '../data/icons.js';
 import { CITY_METADATA } from '../data/city-meta.js';
+import { filterAndRankCities, scoreCityMatch, getCityBriefMeta } from '../data/city-search.js';
 import { fetchManagedRoutes, addVerifiedRoute } from '../api/routes.js';
 
 const props = defineProps({
@@ -262,7 +263,7 @@ const searchQuery = ref('');
 const filterMode = ref('all');
 const feedback = ref({ type: '', text: '' });
 
-// 与外部筛选栏保持一致的城市排序与拼音/省份检索体验（长龙核心枢纽排在前面）
+// 与外部筛选栏保持一致的城市排序与智能简拼/全拼/三字码检索体验（长龙核心枢纽排在前面）
 const enrichedCities = computed(() => {
   const hubOrder = Object.keys(CITY_METADATA);
   const rankMap = {};
@@ -270,37 +271,24 @@ const enrichedCities = computed(() => {
 
   return citiesCatalog.value
     .map(c => {
-      const meta = CITY_METADATA[c.city] || {};
+      const brief = getCityBriefMeta(c.city);
       return {
         city: c.city,
-        iata: c.iata,
-        province: meta.province || '',
-        pinyin: (meta.pinyin || '').toLowerCase(),
+        iata: c.iata || brief.code,
+        province: brief.province || '',
         rank: rankMap[c.city] !== undefined ? rankMap[c.city] : 9999
       };
     })
     .sort((a, b) => (a.rank !== b.rank ? a.rank - b.rank : a.city.localeCompare(b.city, 'zh-CN')));
 });
 
-function matchCityQuery(item, q) {
-  if (!q) return true;
-  return (
-    item.city.toLowerCase().includes(q) ||
-    item.iata.toLowerCase().includes(q) ||
-    item.province.toLowerCase().includes(q) ||
-    item.pinyin.includes(q)
-  );
-}
+const filteredFromCities = computed(() =>
+  filterAndRankCities(enrichedCities.value, fromCityQuery.value, { getCity: x => x.city, getCode: x => x.iata })
+);
 
-const filteredFromCities = computed(() => {
-  const q = fromCityQuery.value.trim().toLowerCase();
-  return enrichedCities.value.filter(item => matchCityQuery(item, q));
-});
-
-const filteredToCities = computed(() => {
-  const q = toCityQuery.value.trim().toLowerCase();
-  return enrichedCities.value.filter(item => matchCityQuery(item, q));
-});
+const filteredToCities = computed(() =>
+  filterAndRankCities(enrichedCities.value, toCityQuery.value, { getCity: x => x.city, getCode: x => x.iata })
+);
 
 function filterFromCity(q) {
   fromCityQuery.value = q || '';
@@ -331,10 +319,8 @@ const filteredRoutes = computed(() => {
   return list.filter(r => {
     const fStr = (r.flights || []).map(f => f.flightNo).join(' ');
     return (
-      (r.from || '').toLowerCase().includes(q) ||
-      (r.to || '').toLowerCase().includes(q) ||
-      (r.fromIata || '').toLowerCase().includes(q) ||
-      (r.toIata || '').toLowerCase().includes(q) ||
+      scoreCityMatch(r.from, q, r.fromIata) > 0 ||
+      scoreCityMatch(r.to, q, r.toIata) > 0 ||
       fStr.toLowerCase().includes(q)
     );
   });
