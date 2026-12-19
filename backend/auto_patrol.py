@@ -906,6 +906,7 @@ def run_sniper_daemon_loop():
     print("⚡ 长龙畅飞助手 · 秒级自动抢票引擎已就绪 (有抢票航线自动运行 · 零总开关极简模式)")
     consecutive_auth_errors = 0
     waf_streak = 0
+    rr_cursor = 0
     last_keepalive_ts = time.time()
     last_night_db_ts = 0.0
 
@@ -985,7 +986,19 @@ def run_sniper_daemon_loop():
             min_gate_wait = None
             hit_waf_cooldown = 0
 
-            for idx, gr in enumerate(active_routes):
+            # 判断当前是否处于每日 10:00 滚动放票冲刺窗口（前 3 秒 ~ 后 3 分钟）
+            today_rel_dt_pre = datetime(cur_bjt.year, cur_bjt.month, cur_bjt.day, rel_h, rel_m, 0)
+            sec_since_rel_pre = (cur_bjt - today_rel_dt_pre).total_seconds()
+            in_daily_sprint_window = (-3.0 <= sec_since_rel_pre <= 180.0)
+
+            # 日常巡航采用「单条错峰轮询间隔」：第 1 条 + 间隔 -> 第 2 条 + 间隔，杜绝多条航线连轰导致单账号查询超限；
+            # 10:00 滚动放票黄金窗口则全航线冲刺核验
+            n_routes = len(active_routes)
+            start_idx = rr_cursor % n_routes if n_routes > 0 else 0
+            ordered_indices = [(start_idx + offset) % n_routes for offset in range(n_routes)]
+
+            for step_pos, route_idx in enumerate(ordered_indices):
+                gr = active_routes[route_idx]
                 # 若用户在弹窗中实时暂停或删除了该航线，立即响应中断当前轮
                 still_ids = {x.get("id") for x in db.get_active_auto_grab_routes()}
                 if gr.get("id") is not None and gr.get("id") not in still_ids:
@@ -1021,6 +1034,7 @@ def run_sniper_daemon_loop():
                     else:
                         made_network_check = True
                         waf_streak = 0
+                        rr_cursor = (route_idx + 1) % max(1, n_routes)
                         SNIPER_STATE["total_checks"] = int(SNIPER_STATE.get("total_checks") or 0) + 1
                         SNIPER_STATE["last_check_at"] = now_bjt().strftime("%H:%M:%S")
                         SNIPER_STATE["last_summary"] = f"[{target_desc}] {res.get('summary', '')}"
@@ -1028,16 +1042,46 @@ def run_sniper_daemon_loop():
                     if res.get("locked") and res.get("order"):
                         SNIPER_STATE["last_locked_order"] = res["order"]
 
+                    # 非 10:00 放票冲刺期：每发出 1 次真实查票后立即结束本轮并等待设定间隔，下次再查下一条航线
+                    if made_network_check and not in_daily_sprint_window and not any_route_sprint:
+                        break
+
                 except WafRateLimitError as waf_err:
                     waf_streak += 1
-                    hit_waf_cooldown = min(180, 45 * waf_streak)
+                    explicit_cd = int(getattr(waf_err, "cooldown_seconds", 0) or 0)
+                    if explicit_cd > 0:
+                        hit_waf_cooldown = min(1800, explicit_cd + max(0, waf_streak - 1) * 180)
+                    else:
+                        hit_waf_cooldown = min(300, 60 * waf_streak)
                     hm = now_bjt().strftime("%H:%M:%S")
-                    cool_msg = f"🛡️ {hm} 触发网关限流保护，自动静默冷却 {hit_waf_cooldown}s 后恢复盯盘（账号未掉线）"
-                    print(f"[WAF退避] {cool_msg} | {waf_err}")
+                    cool_mins = max(1, round(hit_waf_cooldown / 60))
+                    is_query_limit = explicit_cd >= 600 or "查询次数超限" in str(waf_err) or "次数超限" in str(waf_err)
+                    cool_label = f"触发长龙查询次数超限，自动静默冷却 {cool_mins} 分钟后恢复盯盘（账号未掉线）" if is_query_limit else f"触发网关限流保护，自动静默冷却 {hit_waf_cooldown}s 后恢复盯盘（账号未掉线）"
+                    cool_msg = f"🛡️ {hm} {cool_label}"
+                    print(f"[WAF/频控退避] {cool_msg} | {waf_err}")
                     SNIPER_STATE["last_check_at"] = hm
                     SNIPER_STATE["last_summary"] = cool_msg
-                    if gr.get("id") is not None:
-                        db.update_patrol_route_check_info(gr["id"], cool_msg)
+                    for r_upd in active_routes:
+                        if r_upd.get("id") is not None:
+                            db.update_patrol_route_check_info(r_upd["id"], cool_msg)
+                    if is_query_limit:
+                        warn_key = f"rate_limit-{uid}"
+                        if time.time() - _LAST_WARN_TS.get(warn_key, 0.0) >= 1800:
+                            _LAST_WARN_TS[warn_key] = time.time()
+                            try:
+                                webhook_notifier.notify_grab_warning(
+                                    gr["from"],
+                                    gr["to"],
+                                    date_tag,
+                                    gr.get("flight_num", ""),
+                                    f"触发长龙查询次数超限，系统已自动进入 {cool_mins} 分钟静默冷却，结束后将自动恢复盯盘（无需重新登录）。",
+                                    custom_title=f"🛡️ [长龙畅飞助手] 触发查询次数超限，已自动冷却 {cool_mins} 分钟",
+                                    reason_label="限流保护",
+                                    suggestion="如经常触发超限，建议将查票间隔适当调大至 60s~300s，减少同时挂机航线数。",
+                                    event_name="rate_limit_cooldown",
+                                )
+                            except Exception:
+                                pass
                     break
 
                 except Exception as req_err:
@@ -1062,15 +1106,22 @@ def run_sniper_daemon_loop():
                                 db.update_patrol_route_check_info(gr["id"], "🛑 登录凭据已过期，请重新获取短信验证码登录（登录后自动恢复）")
                             try:
                                 webhook_notifier.notify_grab_warning(
-                                    gr["from"], gr["to"], date_tag, gr.get("flight_num", ""),
-                                    "长龙会员登录凭据已过期 (100001)，秒级抢票已临时熔断暂停，重新登录后将自动恢复！"
+                                    gr["from"],
+                                    gr["to"],
+                                    date_tag,
+                                    gr.get("flight_num", ""),
+                                    "长龙会员登录凭据已过期 (100001)，抢票监控已自动暂停，重新登录后将自动恢复！",
+                                    custom_title="🛑 [长龙畅飞助手] 登录凭据已过期，抢票监控已暂停",
+                                    reason_label="暂停原因",
+                                    suggestion="请打开畅飞助手点击右上角【手机验证码登录】重新登录，登录后监控会自动恢复。",
+                                    event_name="auth_expired",
                                 )
                             except Exception:
                                 pass
                             break
 
-                # 多条已开闸航线同轮核验时拟人错峰，冲刺窗口更紧凑 (0.3~0.55s)，日常温和错峰 (0.6~1.1s)
-                if made_network_check and idx + 1 < len(active_routes):
+                # 10:00 放票冲刺窗口多条航线连查时的短错峰 (0.3~0.55s)
+                if made_network_check and step_pos + 1 < n_routes:
                     time.sleep(random.uniform(0.3, 0.55) if any_route_sprint else random.uniform(0.6, 1.1))
 
             elapsed = time.perf_counter() - tick_start

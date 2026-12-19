@@ -24,8 +24,10 @@ _CARD_PASSENGER_CACHE: dict[str, dict] = {}
 
 
 class WafRateLimitError(RuntimeError):
-    """长龙网关 / 易盾 WAF 临时频率拦截异常 (非账号退登，需冷却退避而非踢出登录)"""
-    pass
+    """长龙网关 / 易盾 WAF / 业务查询次数超限拦截异常 (非账号退登，需自动冷却退避而非踢出登录)"""
+    def __init__(self, message: str, cooldown_seconds: int = 0):
+        super().__init__(message)
+        self.cooldown_seconds = int(cooldown_seconds or 0)
 
 CITY_IATA = {
  '阿勒泰':'AAT','阿拉尔':'ACF','阿克苏':'AKU','巴中':'BZX','广州':'CAN','郑州':'CGO',
@@ -415,7 +417,14 @@ class SecCardClient:
     def call_api(self, method: str, params: dict, retry_on_auth_err: bool = True):
         payload = self.call_api_raw(method, params, retry_on_auth_err=retry_on_auth_err)
         if payload.get("ErrorCode") != 0:
-            raise RuntimeError(f"长龙接口错误 ({payload.get('ErrorCode')}): {payload.get('message') or payload.get('ErrorMsg')}")
+            err_msg = str(payload.get("message") or payload.get("ErrorMsg") or "")
+            # 识别长龙业务层频控（如「查询次数超限，请稍后再查询」），自动进入 12 分钟静默冷却而不误判登录异常
+            if any(k in err_msg for k in ("查询次数超限", "次数超限", "查询过于频繁", "请求过于频繁", "访问过于频繁", "请稍后再查")):
+                raise WafRateLimitError(
+                    f"触发长龙查询次数超限 ({payload.get('ErrorCode')}): {err_msg}",
+                    cooldown_seconds=720,
+                )
+            raise RuntimeError(f"长龙接口错误 ({payload.get('ErrorCode')}): {err_msg}")
         res_str = payload.get("Result", "{}")
         return json.loads(res_str) if isinstance(res_str, str) else res_str
 

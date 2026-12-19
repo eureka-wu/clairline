@@ -302,8 +302,12 @@ def notify_grab_warning(
     flight_num: str,
     reason: str,
     webhook_cfg: dict[str, Any] | None = None,
+    custom_title: str = "",
+    reason_label: str = "受阻原因",
+    suggestion: str = "",
+    event_name: str = "grab_warning",
 ) -> dict[str, Any]:
-    """当监控核验发现有余票，但因账号存在未支付订单等原因锁单受阻时发送告警"""
+    """发送监控异常告警（支持自定义标题与事件类型，区分余票占座受阻、登录过期熔断与查询限流冷却）"""
     if webhook_cfg is None:
         import db
         webhook_cfg = db.get_webhook_config()
@@ -312,19 +316,20 @@ def notify_grab_warning(
         return {"ok": False, "skipped": True}
 
     now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-    title = f"⚠️ [长龙畅飞助手] 核验到余票但占座受阻：{from_city} ➔ {to_city}"
+    title = custom_title or f"⚠️ [长龙畅飞助手] 核验到余票但占座受阻：{from_city} ➔ {to_city}"
+    advice = suggestion or "请打开长龙航空小程序或畅飞助手处理未支付订单或检查登录状态！"
     lines = [
         f"**监控航线**：{from_city} ➔ {to_city}",
-        f"**目标航班**：{flight_date} {flight_num}",
-        f"**受阻原因**：{reason}",
+        f"**目标航班**：{flight_date} {flight_num}".strip(),
+        f"**{reason_label}**：{reason}",
         f"**告警时间**：{now_str}",
-        "**处理建议**：请打开长龙航空小程序或畅飞助手处理未支付订单或检查登录状态！",
+        f"**处理建议**：{advice}",
     ]
     return dispatch_webhook(
         webhook_cfg,
         title=title,
         lines=lines,
-        event="grab_warning",
+        event=event_name,
         extra_data={
             "fromCity": from_city,
             "toCity": to_city,

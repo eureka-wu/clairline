@@ -98,8 +98,8 @@
                 <input type="time" v-model="secReleaseTime" class="input-release-time" @change="autoSaveSwitches()">
               </div>
 
-              <div class="release-time-box" title="为防触发长龙账号风控，支持输入 30 ~ 7200 秒（最低 30 秒，最高 2 小时，已禁用鼠标滚轮防误触）">
-                <span class="release-tag">自定义间隔(30~7200s)</span>
+              <div class="release-time-box" title="单次查票间隔：多条航线自动按第1条+间隔→第2条+间隔错峰轮询；遇查询超限自动静默冷却12分钟（最低30秒，最高2小时）">
+                <span class="release-tag">单次间隔(30~7200s)</span>
                 <input
                   type="number"
                   v-model.number="secIntervalSeconds"
@@ -506,7 +506,8 @@ const showAdvanced = ref(false);
 const autoSaving = ref(false);
 
 const speedPresets = [
-  { sec: 30, label: '🌿 30s', tip: '推荐防风控稳健巡航捡漏（10:00放票点自动卡点冲刺）' },
+  { sec: 30, label: '🌿 30s', tip: '单次间隔30秒错峰轮询（多航线逐条+30s，遇超限自动静默冷却12分钟；10:00放票点自动卡点冲刺）' },
+  { sec: 60, label: '🛡️ 60s', tip: '推荐长时间防风控档位（单次间隔60秒错峰轮询，稳定不触发查询次数超限）' },
   { sec: 300, label: '🐢 300s', tip: '5分钟超低频全天挂机养号（到10:00放票点依然会自动卡点冲刺！）' }
 ];
 
