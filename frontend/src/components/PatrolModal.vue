@@ -42,7 +42,7 @@
             @click="activeTab = 'all'"
           >
             <span v-html="ICONS.globe"></span>
-            <span>全网普查 (397条)</span>
+            <span>全网普查 ({{ totalAllRoutesCount }}条)</span>
           </button>
         </div>
       </div>
@@ -387,7 +387,7 @@
                   @change="onSwitchChange('all_enabled', $event.target.checked)"
                   class="custom-chk green-chk"
                 >
-                <span class="bold-label">每日定时自动普查 (全网 397 航线)</span>
+                <span class="bold-label">每日定时自动普查 (全网 {{ totalAllRoutesCount }} 航线)</span>
               </label>
 
               <button 
@@ -395,7 +395,7 @@
                 class="btn-trigger-action all-trigger-btn"
                 :disabled="patrolState.running"
                 @click="triggerManual('all')"
-                title="立即对全网397条直飞航线发起全量普查"
+                :title="`立即对全网 ${totalAllRoutesCount} 条直飞航线发起全量普查`"
               >
                 <span>{{ patrolState.running && patrolState.mode === 'all' ? '普查中...' : '▶ 立即全网普查' }}</span>
               </button>
@@ -421,10 +421,19 @@
             </div>
           </div>
 
-          <!-- 实时进度条 -->
-          <div v-if="patrolState.mode === 'all' && (patrolState.running || patrolState.percent > 0)" class="running-progress-card">
+          <!-- 实时进度条（区分运行中与本轮已完成，避免跑完 100% 仍显示「普查中」） -->
+          <div
+            v-if="patrolState.mode === 'all' && (patrolState.running || patrolState.percent > 0)"
+            class="running-progress-card"
+            :class="{ 'is-completed': !patrolState.running && patrolState.percent >= 100 }"
+          >
             <div class="running-header">
-              <span class="running-text">🌐 全网大普查中: {{ currentRouteDisplay }} ({{ patrolState.completed }}/{{ patrolState.total || 397 }})</span>
+              <span v-if="patrolState.running" class="running-text">
+                🌐 全网大普查中: {{ currentRouteDisplay }} ({{ patrolState.completed }}/{{ patrolState.total || totalAllRoutesCount }})
+              </span>
+              <span v-else class="running-text">
+                ✅ 本轮全网普查已完成 ({{ patrolState.completed || totalAllRoutesCount }}/{{ patrolState.total || totalAllRoutesCount }} · 已同步入库)
+              </span>
               <span class="running-pct">{{ patrolState.percent }}%</span>
             </div>
             <div class="progress-track">
@@ -507,6 +516,12 @@ const isCustomInterval = computed(() =>
 
 const hasActiveGrabRoutes = computed(() =>
   routes.value.some(r => Number(r.auto_grab) === 1 && r.grab_status !== 'locked')
+);
+
+const totalAllRoutesCount = computed(() =>
+  (props.routes && props.routes.length > 0)
+    ? props.routes.length
+    : (props.patrolState?.total > 0 ? props.patrolState.total : 397)
 );
 
 const webhook = ref({

@@ -483,15 +483,18 @@ async function checkPatrolStatus() {
           clearInterval(patrolPollTimer);
           patrolPollTimer = null;
         }
-        if (wasRunning) {
-          if (fullPatrolVisible.value) {
-            fullPatrolVisible.value = false;
-            showAppDialog('全网普查完成', '已完成全网航线机位探测普查，放票大盘已全面就绪！', 'success');
-          } else {
-            showToast('全网普查完成，放票日历已全面更新！');
-          }
-          initData();
+      }
+
+      // 独立监听全网普查结束事件（即使同时开启了秒级抢票监控，全网普查跑完 100% 也必须正常关闭大弹窗并刷新最新大盘）
+      if (wasRunning && !res.state.running) {
+        incrementalTick = 0;
+        if (fullPatrolVisible.value) {
+          fullPatrolVisible.value = false;
+          showAppDialog('全网普查完成', `已完成全网 ${res.state.total || totalNetworkRoutesCount.value} 条航线机位探测普查，放票大盘已全面就绪！`, 'success');
+        } else {
+          showToast(`全网 ${res.state.total || totalNetworkRoutesCount.value} 条直飞航线普查完成，放票日历已全面更新！`);
         }
+        initData();
       }
     }
   } catch (e) {
@@ -539,8 +542,8 @@ if (typeof window !== 'undefined') {
 
 const updateInfo = ref({
   has_update: false,
-  current_version: 'v2.2.2',
-  latest_version: 'v2.2.2',
+  current_version: 'v2.2.3',
+  latest_version: 'v2.2.3',
   release_name: '',
   release_notes: '',
   quark_url: 'https://pan.quark.cn/s/bb609cfbd1a8',
@@ -567,9 +570,9 @@ async function runCheckUpdate(manual = false) {
     } else if (manual) {
       updateInfo.value = {
         has_update: false,
-        current_version: 'v2.2.2',
-        latest_version: 'v2.2.2',
-        release_name: '长龙畅飞助手 · 抢票专版 v2.2.2',
+        current_version: 'v2.2.3',
+        latest_version: 'v2.2.3',
+        release_name: '长龙畅飞助手 · 抢票专版 v2.2.3',
         release_notes: '当前已是最新发布版本，暂无新版本发布。',
         quark_url: 'https://pan.quark.cn/s/bb609cfbd1a8',
         page_url: 'https://github.com/eureka-wu/clairline/releases'
@@ -580,9 +583,9 @@ async function runCheckUpdate(manual = false) {
     if (manual) {
       updateInfo.value = {
         has_update: false,
-        current_version: 'v2.2.2',
-        latest_version: 'v2.2.2',
-        release_name: '长龙畅飞助手 · 抢票专版 v2.2.2',
+        current_version: 'v2.2.3',
+        latest_version: 'v2.2.3',
+        release_name: '长龙畅飞助手 · 抢票专版 v2.2.3',
         release_notes: '当前已是最新发布版本。',
         quark_url: 'https://pan.quark.cn/s/bb609cfbd1a8',
         page_url: 'https://github.com/eureka-wu/clairline/releases'
@@ -752,7 +755,10 @@ function handlePatrolTriggered(mode = 'all') {
     patrolState.value.mode = mode;
     patrolState.value.running = true;
     if (mode === 'all') {
-      patrolState.value.total = patrolState.value.total > 0 ? patrolState.value.total : 397;
+      patrolState.value.completed = 0;
+      patrolState.value.success = 0;
+      patrolState.value.percent = 2;
+      patrolState.value.total = totalNetworkRoutesCount.value;
     }
   }
   startPatrolPolling();

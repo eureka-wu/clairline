@@ -852,11 +852,17 @@ class SecCardClient:
         elif not birthday_iso:
             birthday_iso = "1990-01-01T00:00:00"
 
-        # 3. 航段与实时票价/税费精准对齐
+        # 3. 航段与实时票价/税费精准对齐（使用全量 _resolve_iata 兼容 193+ 全国机场与自定义新增航线，彻底杜绝中文城市名传入）
         from_city = flight.get("from_city") or flight.get("from") or ""
         to_city = flight.get("to_city") or flight.get("to") or ""
-        dep_code = flight.get("departureAirportCode") or flight.get("departureAirport") or CITY_IATA.get(from_city, from_city)
-        arr_code = flight.get("arriveAirportCode") or flight.get("arriveAirport") or CITY_IATA.get(to_city, to_city)
+        dep_code = self._resolve_iata(from_city, flight.get("departureAirportCode") or flight.get("departureAirport") or "")
+        arr_code = self._resolve_iata(to_city, flight.get("arriveAirportCode") or flight.get("arriveAirport") or "")
+        if len(dep_code) != 3 or not dep_code.isalpha() or len(arr_code) != 3 or not arr_code.isalpha():
+            return {
+                "ok": False,
+                "code": -1,
+                "errorMsg": f"航段机场三字码解析失败 (出发: {from_city}->{dep_code}, 到达: {to_city}->{arr_code})，请检查航线库配置"
+            }
         flight_num = (flight.get("flightNum") or flight.get("flight_no") or flight.get("flightNo") or "").strip()
 
         raw_dep_time = (flight.get("departureTimeISO") or flight.get("departureTime") or "").strip()
@@ -1073,8 +1079,8 @@ class SecCardClient:
                 "code": 0,
                 "orderId": order_id,
                 "flightNum": flight_num,
-                "fromCity": from_city or IATA_CITY.get(dep_code, dep_code),
-                "toCity": to_city or IATA_CITY.get(arr_code, arr_code),
+                "fromCity": from_city or db.normalize_city(dep_code),
+                "toCity": to_city or db.normalize_city(arr_code),
                 "departureTime": dep_time_iso.replace("T", " "),
                 "passengerName": psg_name,
                 "totalAmount": real_amount,

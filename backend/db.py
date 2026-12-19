@@ -725,6 +725,23 @@ def init_db():
                 keep_token = latest[0]
                 with conn:
                     conn.execute("DELETE FROM user_sessions WHERE user_id = ? AND token != ?", (uid, keep_token))
+        # 启动时自动同步数据库中所有自定义/扩展航线的城市与三字码至内存字典，确保重启后查票/锁单/普查 100% 识别
+        try:
+            c_iata = conn.cursor()
+            c_iata.execute("SELECT DISTINCT from_city, from_iata FROM flight_routes WHERE from_city != '' AND from_iata != ''")
+            for c_name, c_code in c_iata.fetchall():
+                c_name_s, c_code_s = str(c_name).strip(), str(c_code).strip().upper()
+                if c_name_s and len(c_code_s) == 3:
+                    CITY_IATA_MAP.setdefault(c_name_s, c_code_s)
+                    IATA_CITY_MAP.setdefault(c_code_s, c_name_s)
+            c_iata.execute("SELECT DISTINCT to_city, to_iata FROM flight_routes WHERE to_city != '' AND to_iata != ''")
+            for c_name, c_code in c_iata.fetchall():
+                c_name_s, c_code_s = str(c_name).strip(), str(c_code).strip().upper()
+                if c_name_s and len(c_code_s) == 3:
+                    CITY_IATA_MAP.setdefault(c_name_s, c_code_s)
+                    IATA_CITY_MAP.setdefault(c_code_s, c_name_s)
+        except Exception:
+            pass
     except Exception as e:
         print(f"⚠️ 自动清理历史过期日期提示: {e}")
     conn.close()
