@@ -364,17 +364,19 @@ class SecCardClient:
         return json.loads(res_str) if isinstance(res_str, str) else res_str
 
     def load_routes_index(self, frm_code: str, to_code: str) -> list[dict]:
-        """从 SQLite 数据库表 flight_routes 读取真实航班班次列表"""
-        fc, tc = IATA_CITY.get(frm_code, frm_code), IATA_CITY.get(to_code, to_code)
+        """从 SQLite 数据库表 flight_routes 读取真实航班班次列表（兼容全量扩展机场与新增航线）"""
         try:
             import db
+            fc = db.normalize_city(frm_code)
+            tc = db.normalize_city(to_code)
             conn = db.get_connection()
             cur = conn.cursor()
             cur.execute("""
                 SELECT flight_no, dep_time, arr_time, aircraft, stopover 
                 FROM flight_routes 
-                WHERE from_city = ? AND to_city = ?
-            """, (fc, tc))
+                WHERE (from_city = ? AND to_city = ?)
+                   OR (from_iata = ? AND to_iata = ?)
+            """, (fc, tc, str(frm_code or "").upper(), str(to_code or "").upper()))
             rows = [dict(r) for r in cur.fetchall()]
             conn.close()
             return rows
@@ -468,6 +470,8 @@ class SecCardClient:
             for c in fi.get("cabinInfos") or []:
                 flight_items.append({
                     "flightNo": f_no,
+                    "departureAirportCode": frm_code,
+                    "arriveAirportCode": to_code,
                     "depTime": dep,
                     "arrTime": arr,
                     "aircraft": matched_aircraft,
