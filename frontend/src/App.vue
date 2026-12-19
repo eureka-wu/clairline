@@ -195,7 +195,7 @@
       :visible="fullPatrolVisible"
       :patrol-state="patrolState"
       :auth-status="authStatus"
-      :available-routes-count="availableRoutes.length"
+      :available-routes-count="totalAvailableRoutesCount"
       @minimize="handleMinimizePatrol"
       @close="fullPatrolVisible = false"
       @cancel="fullPatrolVisible = false"
@@ -221,7 +221,7 @@
             </div>
             <div class="mini-route-info">
               <span class="mini-route-text">{{ formatMiniCurrentRoute }}</span>
-              <span class="mini-counter">({{ patrolState.completed }}/{{ patrolState.total || 397 }})</span>
+              <span class="mini-counter">({{ patrolState.completed }}/{{ patrolState.total || totalNetworkRoutesCount }})</span>
             </div>
             <div class="mini-progress-track">
               <div class="mini-progress-fill" :style="{ width: `${patrolState.percent || 2}%` }"></div>
@@ -641,16 +641,25 @@ async function refreshAuthStatus(directData) {
   } catch (e) {}
 }
 
-// 触发全网 397 条航线普查并调起全屏发光雷达扫描进度条
+const totalNetworkRoutesCount = computed(() => (availableRoutes.value.length > 0 ? availableRoutes.value.length : 397));
+const totalAvailableRoutesCount = computed(() =>
+  availableRoutes.value.filter(r => (r.availableDaysCount || (r.availableDates || []).length) > 0).length
+);
+
+// 触发全网航线普查并调起全屏发光雷达扫描进度条
 async function startFullPatrol() {
-  // 立即乐观初始化状态，杜绝网络请求等待过程中的模式与总数闪烁
+  const expectedTotal = totalNetworkRoutesCount.value;
+  // 立即乐观初始化状态，并清零上一轮残留的 100%/completed，杜绝误判瞬间完成
   patrolState.value = {
     ...patrolState.value,
     running: true,
     mode: 'all',
-    total: patrolState.value.total > 0 ? patrolState.value.total : 397,
-    percent: patrolState.value.percent || 2,
-    current_route: patrolState.value.current_route || '连接长龙官方航网数据中...'
+    completed: 0,
+    success: 0,
+    failed: 0,
+    total: expectedTotal,
+    percent: 2,
+    current_route: '连接长龙官方航网数据中...'
   };
   fullPatrolVisible.value = true;
   startPatrolPolling();
@@ -658,7 +667,7 @@ async function startFullPatrol() {
     const res = await triggerPatrol('all');
     if (res && res.ok) {
       if (!res.already_running) {
-        showToast('已全自动启动全网 397 条直飞航线普查！');
+        showToast(`已全自动启动全网 ${expectedTotal} 条直飞航线普查！`);
       }
     } else if (res?.error && !res.error.includes('已有巡检')) {
       patrolState.value.running = false;
@@ -722,7 +731,7 @@ async function handleHeaderFullPatrol() {
   }
   const ok = await showAppConfirm({
     title: '启动全网放票普查',
-    message: '将扫描全国约 397 条直飞航线未来 30 天放票日历，预计耗时 2~3 分钟，支持最小化到后台静默运行。',
+    message: `将扫描全国约 ${totalNetworkRoutesCount.value} 条直飞航线未来 30 天放票日历，预计耗时 2~3 分钟，支持最小化到后台静默运行。`,
     type: 'info',
     confirmText: '立即开始',
     cancelText: '暂不'
@@ -734,7 +743,7 @@ async function handleHeaderFullPatrol() {
 
 function handleFullPatrolCompleted() {
   fullPatrolVisible.value = false;
-  showToast('全网 397 条直飞航线普查完毕，已全面更新入库！');
+  showToast(`全网 ${patrolState.value.total || totalNetworkRoutesCount.value} 条直飞航线普查完毕，已全面更新入库！`);
   initData();
 }
 
@@ -773,7 +782,7 @@ function handleExpandFull() {
 
 function handleMinimizePatrol() {
   fullPatrolVisible.value = false;
-  showToast('已转入后台普查，可在右下角随时查看实时进度与重新展开！');
+  showToast('已转入后台普查，可在左下角随时查看实时进度与重新展开！');
 }
 
 async function handleAuthSynced() {

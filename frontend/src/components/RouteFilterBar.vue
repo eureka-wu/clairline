@@ -252,7 +252,7 @@ const emit = defineEmits([
 const fullPatrolLabel = computed(() => {
   if (props.patrolState?.running) {
     const { completed, total, percent } = props.patrolState;
-    const safeTotal = total > 0 ? total : 397;
+    const safeTotal = total > 0 ? total : (props.routes?.length || 397);
     const pct = percent !== undefined && percent !== null ? ` (${percent}%)` : '';
     return `普查中 ${completed}/${safeTotal}${pct}`;
   }
