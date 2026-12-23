@@ -18,12 +18,12 @@ PROJECT_DIR = BACKEND_DIR.parent
 
 CITY_IATA = {
  '阿勒泰':'AAT','阿拉尔':'ACF','阿克苏':'AKU','巴中':'BZX','广州':'CAN','郑州':'CGO',
- '长春':'CGQ','重庆':'CKG','长沙':'CSX','成都':'CTU','大连':'DLC','东营':'DOY',
+ '长春':'CGQ','重庆':'CKG','长沙':'CSX','成都天府':'TFU','成都双流':'CTU','大连':'DLC','东营':'DOY',
  '张家界':'DYG','达州':'DZH','恩施':'ENH','海口':'HAK','邯郸':'HDG','呼和浩特':'HET',
  '杭州':'HGH','海拉尔':'HLD','衡阳':'HNY','哈尔滨':'HRB','菏泽':'HZA','银川':'INC',
  '西双版纳':'JHG','泉州':'JJN','嘉兴':'JNH','鸡西':'JXA','喀什':'KHG','昆明':'KMG',
  '赣州':'KOW','克拉玛依':'KRY','贵阳':'KWE','兰州':'LHW','丽江':'LJG','芒市':'LUM',
- '临沂':'LYI','泸州':'LZO','宁波':'NGB','北京':'PEK','上海':'PVG','沈阳':'SHE',
+ '临沂':'LYI','泸州':'LZO','宁波':'NGB','北京':'PEK','北京大兴':'PKX','上海':'PVG','上海虹桥':'SHA','沈阳':'SHE',
  '荆州':'SHS','三亚':'SYX','深圳':'SZX','青岛':'TAO','通化':'TNH','图木舒克':'TWC',
  '太原':'TYN','乌鲁木齐':'URC','潍坊':'WEF','威海':'WEH','茅台':'WMT','温州':'WNZ',
  '武汉':'WUH','无锡':'WUX','襄阳':'XFN','西安':'XIY','西宁':'XNN','徐州':'XUZ',
@@ -525,10 +525,20 @@ class SecCardClient:
         cities = set()
         for letter, airports in dom.items():
             for a in airports:
+                code = str(a.get("airportCode") or a.get("code") or "").strip().upper()
                 c = a.get("cityName", "")
-                if "成都" in c: c = "成都"
-                elif "北京" in c: c = "北京"
-                elif "遵义" in c: c = "遵义"
+                if code == "CTU" or "双流" in c:
+                    c = "成都双流"
+                elif code == "TFU" or "天府" in c or "成都" in c:
+                    c = "成都天府"
+                elif code == "SHA" or "虹桥" in c:
+                    c = "上海虹桥"
+                elif code == "PKX" or "大兴" in c:
+                    c = "北京大兴"
+                elif "北京" in c:
+                    c = "北京"
+                elif "遵义" in c:
+                    c = "遵义"
                 cities.add(c)
         return sorted(cities)
 

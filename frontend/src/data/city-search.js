@@ -8,8 +8,10 @@ import { CITY_METADATA } from './city-meta.js';
 
 // [城市名]: [主三字码(多机场用/分隔), 全拼, 简拼(多个用空格分隔), 省份, 省份简拼]
 export const ALL_AIRPORT_INDEX = {
-  '北京': ['PEK/PKX', 'beijing', 'bj', '北京', 'bj'],
-  '上海': ['SHA/PVG', 'shanghai', 'sh', '上海', 'sh'],
+  '北京': ['PEK', 'beijing', 'bj sd', '北京', 'bj'],
+  '北京大兴': ['PKX', 'beijingdaxing', 'bjdx bj dx', '北京', 'bj'],
+  '上海': ['PVG', 'shanghai', 'sh pd', '上海', 'sh'],
+  '上海虹桥': ['SHA', 'shanghaihongqiao', 'shhq sh hq', '上海', 'sh'],
   '天津': ['TSN', 'tianjin', 'tj', '天津', 'tj'],
   '重庆': ['CKG', 'chongqing', 'cq', '重庆', 'cq'],
   '杭州': ['HGH', 'hangzhou', 'hz', '浙江', 'zj'],
@@ -37,7 +39,8 @@ export const ALL_AIRPORT_INDEX = {
   '盐城': ['YNZ', 'yancheng', 'yc', '江苏', 'js'],
   '淮安': ['HIA', 'huaian', 'ha', '江苏', 'js'],
   '连云港': ['LYG', 'lianyungang', 'lyg', '江苏', 'js'],
-  '成都': ['TFU/CTU', 'chengdu', 'cd', '四川', 'sc'],
+  '成都天府': ['TFU', 'chengdutianfu', 'cdtf cd tf', '四川', 'sc'],
+  '成都双流': ['CTU', 'chengdushuangliu', 'cdsl cd sl', '四川', 'sc'],
   '绵阳': ['MIG', 'mianyang', 'my', '四川', 'sc'],
   '宜宾': ['YBP', 'yibin', 'yb', '四川', 'sc'],
   '西昌': ['XIC', 'xichang', 'xc', '四川', 'sc'],
@@ -222,7 +225,7 @@ export const ALL_AIRPORT_INDEX = {
 
 // 重点一二线城市在同简拼冲突时小幅加权（如 bj: 北京 > 毕节；sy: 三亚/沈阳 > 邵阳；hz: 杭州 > 菏泽/惠州）
 const MAJOR_CITY_BONUS = new Set([
-  '北京', '上海', '天津', '重庆', '杭州', '广州', '深圳', '成都', '武汉', '西安',
+  '北京', '北京大兴', '上海', '上海虹桥', '天津', '重庆', '杭州', '广州', '深圳', '成都天府', '成都双流', '武汉', '西安',
   '南京', '郑州', '长沙', '昆明', '沈阳', '哈尔滨', '长春', '乌鲁木齐', '三亚', '海口',
   '厦门', '青岛', '大连', '福州', '贵阳', '南宁', '太原', '济南', '合肥', '南昌',
   '兰州', '银川', '西宁', '呼和浩特', '宁波', '温州', '无锡', '珠海', '拉萨'

@@ -74,7 +74,15 @@
           class="avail-count-tag"
           :style="(route.availableDaysCount || 0) === 0 ? 'background:#f1f5f9; color:#64748b; border-color:#e2e8f0;' : ''"
         >
-          {{ (route.availableDaysCount || 0) > 0 ? `可兑换 ${route.availableDaysCount} 天` : '暂无放票' }}
+          <template v-if="(route.availableDaysCount || 0) > 0">
+            可兑换 {{ route.availableDaysCount }} 天
+          </template>
+          <template v-else-if="!onlyAvailable && (route.soldOutDates || []).length > 0">
+            暂无可兑 · {{ route.soldOutDates.length }}天已兑完
+          </template>
+          <template v-else>
+            暂无放票
+          </template>
         </span>
         <button 
           type="button" 
@@ -88,45 +96,47 @@
       </div>
 
       <div class="dates-chips-flow">
-        <div v-if="visibleDates.length === 0" style="font-size:0.75rem; color:#94a3b8; padding:4px 0;">
+        <div v-if="visibleDateItems.length === 0" style="font-size:0.75rem; color:#94a3b8; padding:4px 0;">
           当前暂无可兑日期，可点击上方「刷新放票」查询最新票况
         </div>
 
         <div 
-          v-for="d in visibleDates" 
-          :key="d"
+          v-for="item in visibleDateItems" 
+          :key="item.date"
           class="date-pill"
           :class="{
-            'is-weekend': isWeekend(d),
-            'is-checked': Boolean(seatCache[`${route.from}-${route.to}-${d}`])
+            'is-weekend': isWeekend(item.date),
+            'is-sold-out': item.soldOut && !hasLiveSeats(item.date),
+            'is-checked': Boolean(seatCache[`${route.from}-${route.to}-${item.date}`])
           }"
-          :title="getPillTitle(d)"
-          @click="onPillClick(d, $event)"
-          @mouseenter="onPillMouseEnter(d, $event)"
-          @mouseleave="onPillMouseLeave(d)"
+          :title="getPillTitle(item)"
+          @click="onPillClick(item, $event)"
+          @mouseenter="onPillMouseEnter(item, $event)"
+          @mouseleave="onPillMouseLeave(item)"
         >
-          <span>{{ formatDateLabel(d) }}</span>
+          <span>{{ formatDateLabel(item.date) }}</span>
           <!-- 数据库回显微标 -->
-          <template v-if="seatCache[`${route.from}-${route.to}-${d}`]">
+          <template v-if="seatCache[`${route.from}-${route.to}-${item.date}`]">
             <span 
               class="pill-check-tag"
-              :class="seatCache[`${route.from}-${route.to}-${d}`].count > 0 ? 'tag-success' : 'tag-empty'"
+              :class="seatCache[`${route.from}-${route.to}-${item.date}`].count > 0 ? 'tag-success' : 'tag-empty'"
             >
-              {{ seatCache[`${route.from}-${route.to}-${d}`].count > 0 
-                ? `余${seatCache[`${route.from}-${route.to}-${d}`].count} · ${seatCache[`${route.from}-${route.to}-${d}`].timeLabel}`
-                : `兑完 · ${seatCache[`${route.from}-${route.to}-${d}`].timeLabel}` }}
+              {{ seatCache[`${route.from}-${route.to}-${item.date}`].count > 0 
+                ? `余${seatCache[`${route.from}-${route.to}-${item.date}`].count} · ${seatCache[`${route.from}-${route.to}-${item.date}`].timeLabel}`
+                : `兑完 · ${seatCache[`${route.from}-${route.to}-${item.date}`].timeLabel}` }}
             </span>
           </template>
+          <span v-else-if="item.soldOut" class="pill-soldout-tag">已兑完</span>
         </div>
 
         <!-- 展开/收起全部日期 -->
         <button 
-          v-if="(route.availableDates || []).length > 10"
+          v-if="allDateItems.length > 10"
           type="button" 
           class="btn-expand-dates"
           @click="expanded = !expanded"
         >
-          {{ expanded ? '收起 ▴' : `展开全部 (${route.availableDates.length}天) ▾` }}
+          {{ expanded ? '收起 ▴' : `展开全部 (${allDateItems.length}天) ▾` }}
         </button>
       </div>
     </div>
@@ -146,6 +156,10 @@ const props = defineProps({
   seatCache: {
     type: Object,
     default: () => ({})
+  },
+  onlyAvailable: {
+    type: Boolean,
+    default: true
   }
 });
 
@@ -156,18 +170,29 @@ function hasCachedData(d) {
   return Boolean(props.seatCache[cacheKey]);
 }
 
-function onPillClick(d, event) {
-  emit('click-date', { from: props.route.from, to: props.route.to, date: d, targetEl: event.currentTarget });
+function hasLiveSeats(d) {
+  const cached = props.seatCache[`${props.route.from}-${props.route.to}-${d}`];
+  return Boolean(cached && cached.count > 0);
 }
 
-function onPillMouseEnter(d, event) {
-  if (hasCachedData(d)) {
-    emit('hover-date', { from: props.route.from, to: props.route.to, date: d, targetEl: event.currentTarget });
+function onPillClick(item, event) {
+  emit('click-date', {
+    from: props.route.from,
+    to: props.route.to,
+    date: item.date,
+    targetEl: event.currentTarget,
+    forceRefresh: Boolean(item.soldOut)
+  });
+}
+
+function onPillMouseEnter(item, event) {
+  if (hasCachedData(item.date)) {
+    emit('hover-date', { from: props.route.from, to: props.route.to, date: item.date, targetEl: event.currentTarget });
   }
 }
 
-function onPillMouseLeave(d) {
-  if (hasCachedData(d)) {
+function onPillMouseLeave(item) {
+  if (hasCachedData(item.date)) {
     emit('leave-date');
   }
 }
@@ -178,9 +203,14 @@ const isRefreshing = ref(false);
 const originMeta = computed(() => CITY_METADATA[props.route.from] || {});
 const destMeta = computed(() => CITY_METADATA[props.route.to] || {});
 
-// 计算排班时刻跨度并去重（彻底解决首末班相同问题）
+// 计算排班时刻跨度并去重（优先使用数据库实时航线班次，兼容双机场与自定义新增航线，再兜底静态排班表）
 const scheduleSpan = computed(() => {
-  const allFlights = FLIGHTS_SCHEDULE.filter(f => f.from === props.route.from && f.to === props.route.to);
+  const dbFlights = (props.route.flights || []).filter(f => f && f.flightNo && f.flightNo !== 'OFFICIAL' && f.depTime);
+  const fallbackFrom = props.route.from === '成都天府' ? '成都' : props.route.from;
+  const fallbackTo = props.route.to === '成都天府' ? '成都' : props.route.to;
+  const allFlights = dbFlights.length > 0
+    ? dbFlights
+    : FLIGHTS_SCHEDULE.filter(f => (f.from === props.route.from || f.from === fallbackFrom) && (f.to === props.route.to || f.to === fallbackTo));
   
   // 去除完全相同航班号与时刻的重复项
   const uniqueMap = new Map();
@@ -214,7 +244,7 @@ const scheduleSpan = computed(() => {
   const daySet = new Set();
   list.forEach(f => (f.frequency || '').split('').forEach(d => daySet.add(d)));
   const freqMap = { '1': '一', '2': '二', '3': '三', '4': '四', '5': '五', '6': '六', '7': '日' };
-  const combinedFreq = daySet.size >= 7 ? '天天执飞' : `周${Array.from(daySet).sort().map(d => freqMap[d] || d).join('')}`;
+  const combinedFreq = daySet.size >= 7 ? '天天执飞' : (daySet.size > 0 ? `周${Array.from(daySet).sort().map(d => freqMap[d] || d).join('')}` : '班期以长龙发布为准');
 
   return {
     isMulti: true,
@@ -234,10 +264,26 @@ function formatFrequency(freq) {
   return '周' + freq.split('').map(d => map[d] || d).join('');
 }
 
-const visibleDates = computed(() => {
-  const dates = props.route.availableDates || [];
-  if (expanded.value || dates.length <= 10) return dates;
-  return dates.slice(0, 10);
+const allDateItems = computed(() => {
+  const avail = props.route.availableDates || [];
+  if (props.onlyAvailable) {
+    return avail.map(d => ({ date: d, soldOut: false }));
+  }
+  const availSet = new Set(avail);
+  const merged = avail.map(d => ({ date: d, soldOut: false }));
+  for (const d of (props.route.soldOutDates || [])) {
+    if (!availSet.has(d)) {
+      merged.push({ date: d, soldOut: true });
+    }
+  }
+  merged.sort((a, b) => a.date.localeCompare(b.date));
+  return merged;
+});
+
+const visibleDateItems = computed(() => {
+  const list = allDateItems.value;
+  if (expanded.value || list.length <= 10) return list;
+  return list.slice(0, 10);
 });
 
 function formatDateLabel(d) {
@@ -252,12 +298,15 @@ function isWeekend(d) {
   return day === 0 || day === 6;
 }
 
-function getPillTitle(d) {
-  const cached = props.seatCache[`${props.route.from}-${props.route.to}-${d}`];
+function getPillTitle(item) {
+  const cached = props.seatCache[`${props.route.from}-${props.route.to}-${item.date}`];
   if (cached) {
-    return `查询时间：${cached.timeFormatted}\n畅飞卡余 ${cached.count} 张 (点击可看各班详情)`;
+    return `查询时间：${cached.timeFormatted}\n畅飞卡余 ${cached.count} 张 (${item.soldOut ? '点击立即联网刷新最新余票' : '点击可看各班详情'})`;
   }
-  return `点击实时查验 ${d} 官方航班余票`;
+  if (item.soldOut) {
+    return `${item.date} 当前显示已兑完 · 点击实时联网刷新余票捡漏`;
+  }
+  return `点击实时查验 ${item.date} 官方航班余票`;
 }
 
 async function onRefreshCalendar() {
@@ -270,3 +319,27 @@ async function onRefreshCalendar() {
   });
 }
 </script>
+
+<style scoped>
+.date-pill.is-sold-out {
+  background: #f8fafc;
+  border: 1px dashed #cbd5e1;
+  color: #64748b;
+}
+
+.date-pill.is-sold-out:hover {
+  background: #f0f9ff;
+  border-color: #7dd3fc;
+  color: #0369a1;
+}
+
+.pill-soldout-tag {
+  font-size: 0.66rem;
+  font-weight: 600;
+  color: #94a3b8;
+  background: #f1f5f9;
+  padding: 1px 5px;
+  border-radius: 4px;
+  line-height: 1.25;
+}
+</style>
