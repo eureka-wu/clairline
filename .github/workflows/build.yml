@@ -27,7 +27,7 @@ concurrency:
 jobs:
   build-macos-arm64:
     name: Build macOS DMG (Apple Silicon M-Series)
-    runs-on: macos-14
+    runs-on: macos-latest
     steps:
       - name: Checkout Code
         uses: actions/checkout@v4
