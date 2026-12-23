@@ -9,6 +9,7 @@ dist/长龙航空畅飞助手.exe
 """
 
 import os
+import re
 import sys
 import shutil
 import subprocess
@@ -25,7 +26,18 @@ ROOT_DIR = Path(__file__).resolve().parent.parent
 ASSETS_DIR = ROOT_DIR / "assets"
 FRONTEND_DIST = ROOT_DIR / "frontend" / "dist"
 ROUTES_SEED = ROOT_DIR / "backend" / "data" / "routes_seed.json"
-VERSION = "v2.2.4"
+
+def _resolve_app_version(default: str = "v2.2.5") -> str:
+    try:
+        server_py = (ROOT_DIR / "backend" / "server.py").read_text(encoding="utf-8")
+        m = re.search(r'^APP_VERSION\s*=\s*["\']([^"\']+)["\']', server_py, re.MULTILINE)
+        if m:
+            return m.group(1).strip()
+    except Exception:
+        pass
+    return default
+
+VERSION = _resolve_app_version()
 
 def build():
     print("=" * 65)

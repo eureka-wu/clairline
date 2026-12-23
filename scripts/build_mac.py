@@ -10,6 +10,7 @@ GitHub: https://github.com/eureka-wu/clairline
 """
 
 import os
+import re
 import sys
 import shutil
 import plistlib
@@ -21,7 +22,18 @@ ASSETS_DIR = ROOT_DIR / "assets"
 FRONTEND_DIST = ROOT_DIR / "frontend" / "dist"
 ROUTES_SEED = ROOT_DIR / "backend" / "data" / "routes_seed.json"
 APP_NAME = "LoongAirHelper"
-VERSION = "v2.2.4"
+
+def _resolve_app_version(default: str = "v2.2.5") -> str:
+    try:
+        server_py = (ROOT_DIR / "backend" / "server.py").read_text(encoding="utf-8")
+        m = re.search(r'^APP_VERSION\s*=\s*["\']([^"\']+)["\']', server_py, re.MULTILINE)
+        if m:
+            return m.group(1).strip()
+    except Exception:
+        pass
+    return default
+
+VERSION = _resolve_app_version()
 
 def generate_mac_icns():
     """将 app_icon.png 转换为 macOS 原生高清 .icns 图标"""

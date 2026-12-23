@@ -20,10 +20,14 @@ permissions:
   contents: write
   packages: write
 
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   build-macos-arm64:
     name: Build macOS DMG (Apple Silicon M-Series)
-    runs-on: macos-15
+    runs-on: macos-14
     steps:
       - name: Checkout Code
         uses: actions/checkout@v4
