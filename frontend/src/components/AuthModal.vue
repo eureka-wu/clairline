@@ -287,6 +287,21 @@ function startCountdown() {
   }, 1000);
 }
 
+function destroyCaptchaInstance() {
+  if (captchaInstance) {
+    try {
+      if (typeof captchaInstance.destroy === 'function') {
+        captchaInstance.destroy();
+      }
+    } catch (e) {}
+    captchaInstance = null;
+  }
+  const box = typeof document !== 'undefined' ? document.getElementById('yidun-captcha-box') : null;
+  if (box) {
+    box.innerHTML = '';
+  }
+}
+
 function handleTriggerCaptcha() {
   const m = mobile.value.trim();
   if (!m || !/^1[3-9]\d{9}$/.test(m)) {
@@ -299,7 +314,9 @@ function handleTriggerCaptcha() {
     return;
   }
 
+  destroyCaptchaInstance();
   isVerifyingCaptcha.value = true;
+  let verifiedOnce = false;
   try {
     initNECaptcha({
       captchaId: 'd574bdc4ef2f474f9d21fe3c59291491',
@@ -307,13 +324,14 @@ function handleTriggerCaptcha() {
       mode: 'popup',
       width: 320,
       onVerify: async function (err, data) {
-        if (err) {
+        if (err || verifiedOnce) {
           return;
         }
         const validate = data?.validate || '';
         if (!validate) {
           return;
         }
+        verifiedOnce = true;
         try {
           const res = await sendSmsCode(m, validate);
           if (res.ok) {
@@ -333,6 +351,7 @@ function handleTriggerCaptcha() {
           notify('发送验证码失败', e.message || '长龙官方接口下发失败', 'error');
         } finally {
           isVerifyingCaptcha.value = false;
+          destroyCaptchaInstance();
         }
       },
       onClose: function () {
@@ -343,10 +362,12 @@ function handleTriggerCaptcha() {
       captchaInstance.popUp();
     }, function (err) {
       isVerifyingCaptcha.value = false;
+      destroyCaptchaInstance();
       notify('安全组件初始化失败', err?.message || '请检查网络连接', 'error');
     });
   } catch (err) {
     isVerifyingCaptcha.value = false;
+    destroyCaptchaInstance();
     notify('初始化异常', err.message || '安全组件异常', 'error');
   }
 }
@@ -429,10 +450,12 @@ async function handleResetAuth() {
 }
 
 function closeModal() {
+  destroyCaptchaInstance();
   emit('close');
 }
 
 onUnmounted(() => {
+  destroyCaptchaInstance();
   if (countdownTimer) {
     clearInterval(countdownTimer);
     countdownTimer = null;
