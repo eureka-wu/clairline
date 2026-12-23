@@ -43,6 +43,7 @@
             :key="`${r.from}-${r.to}`"
             :route="r"
             :seat-cache="seatCache"
+            :only-available="onlyAvailable"
             @click-date="handleDateClick"
             @hover-date="handleDateHover"
             @leave-date="handleDateLeave"
@@ -1017,16 +1018,47 @@ function handlePopoverLeave() {
   schedulePopoverClose();
 }
 
-// 点击具体出行日胶囊 (未查验的在此处发起联网查询)
-async function handleDateClick({ from, to, date, targetEl }) {
+// 同步单日实时余票查验结果至前端航线大盘（已兑完日期刷出回流票立刻翻绿）
+function syncRouteDateAvailability(from, to, date, totalLeft, hasFlights) {
+  const updateTarget = (rt) => {
+    if (!rt || rt.from !== from || rt.to !== to) return;
+    const avail = Array.isArray(rt.availableDates) ? [...rt.availableDates] : [];
+    const sold = Array.isArray(rt.soldOutDates) ? [...rt.soldOutDates] : [];
+    if (totalLeft > 0) {
+      if (!avail.includes(date)) {
+        avail.push(date);
+        avail.sort();
+      }
+      rt.availableDates = avail;
+      rt.availableDaysCount = avail.length;
+      rt.soldOutDates = sold.filter(d => d !== date);
+      rt.soldOutDaysCount = rt.soldOutDates.length;
+    } else if (hasFlights) {
+      rt.availableDates = avail.filter(d => d !== date);
+      rt.availableDaysCount = rt.availableDates.length;
+      if (!sold.includes(date)) {
+        sold.push(date);
+        sold.sort();
+      }
+      rt.soldOutDates = sold;
+      rt.soldOutDaysCount = sold.length;
+    }
+  };
+  const match = availableRoutes.value.find(r => r.from === from && r.to === to);
+  updateTarget(match);
+  updateTarget(selectedRoute.value);
+}
+
+// 点击具体出行日胶囊 (未查验或点击已兑完日期时发起实时联网查询)
+async function handleDateClick({ from, to, date, targetEl, forceRefresh = false }) {
   cancelPopoverClose();
   isHoveringPill = true;
 
   const cacheKey = `${from}-${to}-${date}`;
   const cached = seatCache.value[cacheKey];
 
-  // 1. 如果 SQLite 数据库缓存已有完整各班航班详情，0ms 瞬间就地弹出微气泡！
-  if (cached && cached.flights && cached.flights.length > 0) {
+  // 1. 非强制刷新且 SQLite 缓存已有完整航班详情，0ms 瞬间就地弹出微气泡！
+  if (!forceRefresh && cached && cached.flights && cached.flights.length > 0) {
     popover.value = {
       visible: true,
       fromCity: from,
@@ -1040,7 +1072,7 @@ async function handleDateClick({ from, to, date, targetEl }) {
     return;
   }
 
-  // 2. 首次查验，就地弹出微气泡加载中
+  // 2. 首次查验或点击「已兑完」日期捡漏，就地弹出微气泡加载中
   popover.value = {
     visible: true,
     fromCity: from,
@@ -1053,7 +1085,7 @@ async function handleDateClick({ from, to, date, targetEl }) {
   };
 
   try {
-    const res = await queryLiveFlights(from, to, date);
+    const res = await queryLiveFlights(from, to, date, Boolean(forceRefresh));
     if (res.ok && res.flights) {
       let totalLeft = 0;
       res.flights.forEach(f => { totalLeft += (Number(f.secCardLeft) || 0); });
@@ -1061,13 +1093,17 @@ async function handleDateClick({ from, to, date, targetEl }) {
       const timeLabel = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}查`;
       const timeFormatted = `${now.getMonth() + 1}月${now.getDate()}日 ${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
 
-      // 写入前端响应式缓存 (后端已在数据库中完成落库)
+      // 写入前端响应式缓存并同步日期可兑状态 (后端已在数据库中完成落库)
       seatCache.value[cacheKey] = {
         count: totalLeft,
         timeLabel,
         timeFormatted: res.queryTime || timeFormatted,
         flights: res.flights
       };
+      syncRouteDateAvailability(from, to, date, totalLeft, res.flights.length > 0);
+      if (forceRefresh) {
+        showToast(totalLeft > 0 ? `🎉 ${date} 刷出余票 ${totalLeft} 张！` : `${date} 实时核验仍已兑完`);
+      }
 
       popover.value.loading = false;
       popover.value.flights = res.flights;
@@ -1113,6 +1149,7 @@ async function handlePopoverRefresh({ fromCity, toCity, flightDate, targetEl }) 
         timeFormatted: res.queryTime,
         flights: res.flights
       };
+      syncRouteDateAvailability(fromCity, toCity, flightDate, totalLeft, res.flights.length > 0);
 
       popover.value.loading = false;
       popover.value.flights = res.flights;
@@ -1145,10 +1182,18 @@ async function handleRefreshCalendar({ from, to, done }) {
       if (match) {
         match.availableDates = res.availableDates;
         match.availableDaysCount = res.availableDates.length;
+        if (Array.isArray(res.soldOutDates)) {
+          match.soldOutDates = res.soldOutDates;
+          match.soldOutDaysCount = res.soldOutDates.length;
+        }
       }
       if (selectedRoute.value && selectedRoute.value.from === from && selectedRoute.value.to === to) {
         selectedRoute.value.availableDates = res.availableDates;
         selectedRoute.value.availableDaysCount = res.availableDates.length;
+        if (Array.isArray(res.soldOutDates)) {
+          selectedRoute.value.soldOutDates = res.soldOutDates;
+          selectedRoute.value.soldOutDaysCount = res.soldOutDates.length;
+        }
       }
       showToast(`【${from} ➔ ${to}】日历已更新！共 ${res.availableDates.length} 天有票`);
     } else {

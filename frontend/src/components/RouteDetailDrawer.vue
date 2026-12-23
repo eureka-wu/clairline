@@ -77,7 +77,7 @@
                 'is-weekend': isWeekend(d),
                 'is-checked': Boolean(seatCache[`${activeRoute.from}-${activeRoute.to}-${d}`])
               }"
-              @click="onPillClick(d, $event)"
+              @click="onPillClick(d, $event, false)"
               @mouseenter="onPillMouseEnter(d, $event)"
               @mouseleave="onPillMouseLeave(d)"
             >
@@ -96,6 +96,28 @@
           </div>
           <div v-else class="drawer-empty-dates">
             该方向近 60 天暂未检索到可兑出行日，可点击右上角「刷新放票」实时联网更新。
+          </div>
+
+          <!-- 已兑完日期捡漏区（可点击单日实时刷新余票） -->
+          <div v-if="(activeRoute.soldOutDates || []).length > 0" class="drawer-soldout-section">
+            <div class="drawer-soldout-head">
+              <span>已兑完日期 ({{ activeRoute.soldOutDates.length }} 天 · 点击单日可实时刷余票捡漏)</span>
+            </div>
+            <div style="display:flex; flex-wrap:wrap; gap:6px;">
+              <div
+                v-for="d in activeRoute.soldOutDates"
+                :key="`sold-${activeRoute.from}-${activeRoute.to}-${d}`"
+                class="date-pill drawer-soldout-pill"
+                :class="{ 'is-weekend': isWeekend(d) }"
+                :title="`${d} 已兑完 · 点击立即联网刷新余票`"
+                @click="onPillClick(d, $event, true)"
+              >
+                <span>{{ formatDateLabel(d) }}</span>
+                <span class="drawer-soldout-tag">
+                  {{ seatCache[`${activeRoute.from}-${activeRoute.to}-${d}`] ? `兑完·${seatCache[`${activeRoute.from}-${activeRoute.to}-${d}`].timeLabel}` : '已兑完' }}
+                </span>
+              </div>
+            </div>
           </div>
         </div>
       </div>
@@ -169,8 +191,8 @@ function hasCachedData(d) {
   return Boolean(props.seatCache[cacheKey]);
 }
 
-function onPillClick(d, event) {
-  emit('click-date', { from: activeRoute.value.from, to: activeRoute.value.to, date: d, targetEl: event.currentTarget });
+function onPillClick(d, event, forceRefresh = false) {
+  emit('click-date', { from: activeRoute.value.from, to: activeRoute.value.to, date: d, targetEl: event.currentTarget, forceRefresh });
 }
 
 function onPillMouseEnter(d, event) {
@@ -280,5 +302,39 @@ function onPillMouseLeave(d) {
   background: #f8fafc;
   border: 1px dashed #cbd5e1;
   border-radius: 10px;
+}
+
+.drawer-soldout-section {
+  margin-top: 16px;
+  padding-top: 12px;
+  border-top: 1px dashed #e2e8f0;
+}
+
+.drawer-soldout-head {
+  font-size: 0.78rem;
+  font-weight: 700;
+  color: #64748b;
+  margin-bottom: 8px;
+}
+
+.drawer-soldout-pill {
+  background: #f8fafc !important;
+  border: 1px dashed #cbd5e1 !important;
+  color: #64748b !important;
+}
+
+.drawer-soldout-pill:hover {
+  background: #f0f9ff !important;
+  border-color: #7dd3fc !important;
+  color: #0369a1 !important;
+}
+
+.drawer-soldout-tag {
+  font-size: 0.66rem;
+  font-weight: 600;
+  color: #94a3b8;
+  background: #f1f5f9;
+  padding: 1px 5px;
+  border-radius: 4px;
 }
 </style>

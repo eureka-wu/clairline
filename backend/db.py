@@ -69,12 +69,12 @@ else:
 
 CITY_IATA_MAP = {
     '阿勒泰':'AAT','阿拉尔':'ACF','阿克苏':'AKU','巴中':'BZX','广州':'CAN','郑州':'CGO',
-    '长春':'CGQ','重庆':'CKG','长沙':'CSX','成都':'TFU','大连':'DLC','东营':'DOY',
+    '长春':'CGQ','重庆':'CKG','长沙':'CSX','成都天府':'TFU','成都双流':'CTU','大连':'DLC','东营':'DOY',
     '张家界':'DYG','达州':'DZH','恩施':'ENH','海口':'HAK','邯郸':'HDG','呼和浩特':'HET',
     '杭州':'HGH','海拉尔':'HLD','衡阳':'HNY','哈尔滨':'HRB','菏泽':'HZA','银川':'INC',
     '西双版纳':'JHG','泉州':'JJN','嘉兴':'JNH','鸡西':'JXA','喀什':'KHG','昆明':'KMG',
     '赣州':'KOW','克拉玛依':'KRY','贵阳':'KWE','兰州':'LHW','丽江':'LJG','芒市':'LUM',
-    '临沂':'LYI','泸州':'LZO','宁波':'NGB','北京':'PEK','上海':'PVG','沈阳':'SHE',
+    '临沂':'LYI','泸州':'LZO','宁波':'NGB','北京':'PEK','北京大兴':'PKX','上海':'PVG','上海虹桥':'SHA','沈阳':'SHE',
     '荆州':'SHS','三亚':'SYX','深圳':'SZX','青岛':'TAO','通化':'TNH','图木舒克':'TWC',
     '太原':'TYN','乌鲁木齐':'URC','潍坊':'WEF','威海':'WEH','茅台':'WMT','温州':'WNZ',
     '武汉':'WUH','无锡':'WUX','襄阳':'XFN','西安':'XIY','西宁':'XNN','徐州':'XUZ',
@@ -106,30 +106,38 @@ CITY_IATA_MAP = {
     '南充':'NAO','广元':'GYS','攀枝花':'PZI','稻城':'DCY','九寨沟':'JZH','琼海':'BAR'
 }
 
+# 兼容别名映射（仅用于历史请求兼容解析，不作为目录独立项重复展示）
+CITY_ALIAS_MAP = {
+    '成都': '成都天府',
+    '双流': '成都双流',
+    '天府': '成都天府',
+    '上海浦东': '上海',
+    '北京首都': '北京',
+}
+
 IATA_CITY_MAP = {v: k for k, v in CITY_IATA_MAP.items()}
-# 兼容多机场城市互转
-IATA_CITY_MAP['CTU'] = '成都'
-IATA_CITY_MAP['TFU'] = '成都'
-IATA_CITY_MAP['PKX'] = '北京'
-IATA_CITY_MAP['SHA'] = '上海'
 
 def normalize_city(name_or_code: str) -> str:
-    """将城市名或 IATA 三字码统一规范化为数据库标准的中文城市名（如 'HGH' -> '杭州', '杭州' -> '杭州'）"""
+    """将城市名或 IATA 三字码统一规范化为数据库标准端点名（多机场严格按机场隔离，如 CTU->成都双流, TFU->成都天府）"""
     if not name_or_code:
         return ""
     clean = str(name_or_code).strip()
     upper = clean.upper()
     if upper in IATA_CITY_MAP:
         return IATA_CITY_MAP[upper]
+    if clean in CITY_ALIAS_MAP:
+        return CITY_ALIAS_MAP[clean]
     return clean
 
 def normalize_iata(name_or_code: str) -> str:
-    """将城市名或 IATA 三字码统一规范化为标准的 3 字母机场三字码（如 '杭州' -> 'HGH', 'HGH' -> 'HGH'）"""
+    """将城市名或 IATA 三字码统一规范化为标准的 3 字母机场三字码（如 '成都双流' -> 'CTU', '成都天府' -> 'TFU'）"""
     if not name_or_code:
         return ""
     clean = str(name_or_code).strip()
     if clean in CITY_IATA_MAP:
         return CITY_IATA_MAP[clean]
+    if clean in CITY_ALIAS_MAP and CITY_ALIAS_MAP[clean] in CITY_IATA_MAP:
+        return CITY_IATA_MAP[CITY_ALIAS_MAP[clean]]
     upper = clean.upper()
     if re.match(r"^[A-Z]{3}$", upper):
         return upper
@@ -239,8 +247,9 @@ def adapt_sql_for_mysql(sql: str) -> str:
     sql = re.sub(r'CREATE\s+INDEX\s+IF\s+NOT\s+EXISTS', 'CREATE INDEX', sql, flags=re.IGNORECASE)
     # 1. 替换自增主键语法
     sql = re.sub(r'INTEGER\s+PRIMARY\s+KEY\s+AUTOINCREMENT', 'INT AUTO_INCREMENT PRIMARY KEY', sql, flags=re.IGNORECASE)
-    # 2. 替换 INSERT OR IGNORE -> INSERT IGNORE
+    # 2. 替换 INSERT OR IGNORE -> INSERT IGNORE，UPDATE OR IGNORE -> UPDATE IGNORE
     sql = re.sub(r'INSERT\s+OR\s+IGNORE\s+INTO', 'INSERT IGNORE INTO', sql, flags=re.IGNORECASE)
+    sql = re.sub(r'UPDATE\s+OR\s+IGNORE\s+', 'UPDATE IGNORE ', sql, flags=re.IGNORECASE)
     # 3. 替换 INSERT OR REPLACE INTO -> REPLACE INTO
     sql = re.sub(r'INSERT\s+OR\s+REPLACE\s+INTO', 'REPLACE INTO', sql, flags=re.IGNORECASE)
     # 4. 替换 ON CONFLICT(...) DO UPDATE SET -> ON DUPLICATE KEY UPDATE
@@ -569,17 +578,22 @@ def init_db():
             pass
         conn.execute("CREATE INDEX IF NOT EXISTS idx_flight_routes_ft ON flight_routes(from_city, to_city)")
 
-        # 4. 航线放票日历表 (flight_calendar) - is_available 1 表示有票，0 表示无票/禁兑
+        # 4. 航线放票日历表 (flight_calendar) - is_available 1 表示有票，0 表示无票/禁兑；cal_status 保留长龙原始日历状态(1可兑/0已兑完/-1未放票/-4无航班/-9历史未知)
         conn.execute("""
             CREATE TABLE IF NOT EXISTS flight_calendar (
                 from_city VARCHAR(32) NOT NULL,
                 to_city VARCHAR(32) NOT NULL,
                 flight_date VARCHAR(32) NOT NULL,
                 is_available INTEGER NOT NULL DEFAULT 0,
+                cal_status INTEGER NOT NULL DEFAULT -9,
                 updated_at TEXT NOT NULL,
                 PRIMARY KEY (from_city, to_city, flight_date)
             )
         """)
+        try:
+            conn.execute("ALTER TABLE flight_calendar ADD COLUMN cal_status INTEGER NOT NULL DEFAULT -9")
+        except Exception:
+            pass
         conn.execute("CREATE INDEX IF NOT EXISTS idx_calendar_avail ON flight_calendar(from_city, to_city, is_available)")
 
         # 5. 实时查验流水表 (seat_queries) - 记录用户与系统查票的每个航班机位与时刻 (持久化核心)
@@ -698,6 +712,49 @@ def init_db():
 
 
     _seed_initial_data(conn)
+    # 一次性平滑迁移：多机场独立端点隔离（成都 -> 成都天府 TFU / 成都双流 CTU；上海虹桥 SHA；北京大兴 PKX），防止双机场数据互相覆盖
+    try:
+        cur_m = conn.cursor()
+        cur_m.execute("SELECT config_value FROM patrol_config WHERE config_key = 'v225_multi_airport_split'")
+        if not cur_m.fetchone():
+            with conn:
+                # 1. flight_routes: 先按明确的三字码拆分第二机场，再将剩余旧「成都」统一迁为「成都天府(TFU)」
+                conn.execute("UPDATE OR IGNORE flight_routes SET from_city = '成都双流' WHERE from_city = '成都' AND UPPER(from_iata) = 'CTU'")
+                conn.execute("UPDATE OR IGNORE flight_routes SET to_city = '成都双流' WHERE to_city = '成都' AND UPPER(to_iata) = 'CTU'")
+                conn.execute("UPDATE OR IGNORE flight_routes SET from_city = '上海虹桥' WHERE from_city = '上海' AND UPPER(from_iata) = 'SHA'")
+                conn.execute("UPDATE OR IGNORE flight_routes SET to_city = '上海虹桥' WHERE to_city = '上海' AND UPPER(to_iata) = 'SHA'")
+                conn.execute("UPDATE OR IGNORE flight_routes SET from_city = '北京大兴' WHERE from_city = '北京' AND UPPER(from_iata) = 'PKX'")
+                conn.execute("UPDATE OR IGNORE flight_routes SET to_city = '北京大兴' WHERE to_city = '北京' AND UPPER(to_iata) = 'PKX'")
+                conn.execute("UPDATE OR IGNORE flight_routes SET from_city = '成都天府', from_iata = 'TFU' WHERE from_city = '成都'")
+                conn.execute("UPDATE OR IGNORE flight_routes SET to_city = '成都天府', to_iata = 'TFU' WHERE to_city = '成都'")
+                conn.execute("DELETE FROM flight_routes WHERE from_city = '成都' OR to_city = '成都'")
+
+                # 2. 同步补充成都双流(CTU) ⇄ 杭州(HGH) 独立直飞种子（避免与成都天府互相覆盖，双机场各自独立展示与巡检）
+                now_mig = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+                conn.execute("""
+                    INSERT OR IGNORE INTO flight_routes
+                    (from_city, to_city, from_iata, to_iata, flight_no, dep_time, arr_time, duration, aircraft, frequency, stopover, season, source, created_at)
+                    VALUES
+                    ('成都双流', '杭州', 'CTU', 'HGH', 'OFFICIAL', '', '', '', 'A320', '', '直飞', '2026/2027冬春', 'seed', ?),
+                    ('杭州', '成都双流', 'HGH', 'CTU', 'OFFICIAL', '', '', '', 'A320', '', '直飞', '2026/2027冬春', 'seed', ?)
+                """, (now_mig, now_mig))
+
+                # 3. 同步平滑迁移历史日历、余票缓存与监控任务中的旧「成都」至「成都天府」
+                for tbl in ("flight_calendar", "seat_queries", "patrol_routes", "patrol_logs"):
+                    try:
+                        conn.execute(f"UPDATE OR IGNORE {tbl} SET from_city = '成都天府' WHERE from_city = '成都'")
+                        conn.execute(f"UPDATE OR IGNORE {tbl} SET to_city = '成都天府' WHERE to_city = '成都'")
+                        conn.execute(f"DELETE FROM {tbl} WHERE from_city = '成都' OR to_city = '成都'")
+                    except Exception:
+                        pass
+
+                conn.execute("""
+                    INSERT OR REPLACE INTO patrol_config (config_key, config_value, description, updated_at)
+                    VALUES ('v225_multi_airport_split', '1', '多机场独立端点隔离迁移标记(成都天府TFU/成都双流CTU)', ?)
+                """, (now_mig,))
+    except Exception as mig_ex:
+        print(f"⚠️ 多机场独立端点平滑迁移提示: {mig_ex}")
+
     # 自动安全清理：清除所有早于长龙航空提前3天预约起兑日的历史过期日，确保存储与大盘100%纯净
     try:
         min_date = get_min_bookable_date()
@@ -793,12 +850,12 @@ def seed_flight_routes_if_empty(conn=None) -> int:
         raw_routes = json.loads(routes_file.read_text(encoding="utf-8"))
         batch = []
         for r in raw_routes:
-            frm = r.get("from_city") or r.get("from") or ""
-            to = r.get("to_city") or r.get("to") or ""
+            frm = normalize_city(r.get("from_city") or r.get("from") or "")
+            to = normalize_city(r.get("to_city") or r.get("to") or "")
             f_no = r.get("flight_no") or r.get("flightNo") or ""
             if not frm or not to or not f_no: continue
             batch.append((
-                frm, to, CITY_IATA_MAP.get(frm, ""), CITY_IATA_MAP.get(to, ""),
+                frm, to, normalize_iata(frm), normalize_iata(to),
                 f_no, r.get("dep_time") or r.get("depTime", ""), r.get("arr_time") or r.get("arrTime", ""),
                 r.get("duration", ""), r.get("aircraft", ""), r.get("frequency", ""),
                 r.get("stopover", ""), r.get("season", "")
@@ -1094,10 +1151,43 @@ def get_available_dates(from_city: str, to_city: str) -> list[str]:
     finally:
         conn.close()
 
+def get_sold_out_dates(from_city: str, to_city: str) -> list[str]:
+    """
+    返回指定航线有执飞航班但当前已兑完（cal_status = 0）且满足提前 3 天规则的日期列表，
+    供探索面板在「全部」状态下展示并支持点击单日实时刷新捡漏（严格排除 -4 无航班日期）。
+    """
+    min_date = get_min_bookable_date()
+    conn = get_connection()
+    try:
+        cur = conn.cursor()
+        cur.execute("""
+            SELECT flight_date FROM flight_calendar
+            WHERE from_city = ? AND to_city = ? AND is_available = 0 AND cal_status = 0 AND flight_date >= ?
+            ORDER BY flight_date ASC
+        """, (from_city, to_city, min_date))
+        return [row[0] for row in cur.fetchall()]
+    finally:
+        conn.close()
+
+def update_calendar_date_status(from_city: str, to_city: str, flight_date: str, is_available: int, cal_status: int):
+    """实时查验单日航班余票后，将最新有票/已兑完状态同步回写至 flight_calendar"""
+    if not from_city or not to_city or not str(flight_date or "").startswith("202"):
+        return
+    conn = get_connection()
+    now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    try:
+        with conn:
+            conn.execute("""
+                INSERT OR REPLACE INTO flight_calendar (from_city, to_city, flight_date, is_available, cal_status, updated_at)
+                VALUES (?, ?, ?, ?, ?, ?)
+            """, (from_city, to_city, flight_date, 1 if is_available else 0, int(cal_status), now_str))
+    finally:
+        conn.close()
+
 def save_route_calendar(from_city: str, to_city: str, calendar_map: dict[str, any]):
     """
     巡检或实时拉取时调用：实时覆写/更新数据库对应航线的放票日历
-    精确判定：只有 val == 1 或 True 才记为有票，其余如 -4, -3, -1, 0 统统记为 0
+    精确判定：val == 1 或 True 记为 is_available=1；同时保留原始 cal_status（0=已兑完, -1=未放票, -4=无航班）
     """
     if not calendar_map: return
     conn = get_connection()
@@ -1106,13 +1196,20 @@ def save_route_calendar(from_city: str, to_city: str, calendar_map: dict[str, an
     for date_str, val in calendar_map.items():
         if not str(date_str).startswith("202"): continue
         is_avail = 1 if (val == 1 or val is True) else 0
-        records.append((from_city, to_city, date_str, is_avail, now_str))
+        if isinstance(val, bool):
+            c_stat = 1 if val else 0
+        else:
+            try:
+                c_stat = int(val)
+            except Exception:
+                c_stat = is_avail
+        records.append((from_city, to_city, date_str, is_avail, c_stat, now_str))
 
     try:
         with conn:
             conn.executemany("""
-                INSERT OR REPLACE INTO flight_calendar (from_city, to_city, flight_date, is_available, updated_at)
-                VALUES (?, ?, ?, ?, ?)
+                INSERT OR REPLACE INTO flight_calendar (from_city, to_city, flight_date, is_available, cal_status, updated_at)
+                VALUES (?, ?, ?, ?, ?, ?)
             """, records)
     finally:
         conn.close()
@@ -1267,21 +1364,27 @@ def get_available_routes_dto() -> dict:
     conn = get_connection()
     try:
         cur = conn.cursor()
-        # 1. 查询所有有票且满足提前3天兑换规则的航线及其日期列表 (严格排除今天及提前3天内已截止的日期)
+        # 1. 查询所有有票及「有航班但已兑完(cal_status=0)」且满足提前3天兑换规则的日期列表
         cur.execute("""
-            SELECT from_city, to_city, flight_date
+            SELECT from_city, to_city, flight_date, is_available, cal_status
             FROM flight_calendar
-            WHERE is_available = 1 AND flight_date >= ?
+            WHERE flight_date >= ? AND (is_available = 1 OR cal_status = 0)
             ORDER BY from_city, to_city, flight_date ASC
         """, (min_date,))
         routes_dates_map = {}
+        routes_soldout_map = {}
         total_points = 0
         for r in cur.fetchall():
             pair = (r["from_city"], r["to_city"])
-            if pair not in routes_dates_map:
-                routes_dates_map[pair] = []
-            routes_dates_map[pair].append(r["flight_date"])
-            total_points += 1
+            if int(r["is_available"] or 0) == 1:
+                if pair not in routes_dates_map:
+                    routes_dates_map[pair] = []
+                routes_dates_map[pair].append(r["flight_date"])
+                total_points += 1
+            elif int(r["cal_status"] if r["cal_status"] is not None else -9) == 0:
+                if pair not in routes_soldout_map:
+                    routes_soldout_map[pair] = []
+                routes_soldout_map[pair].append(r["flight_date"])
 
         # 2. 查询所有航线的基础班次
         cur.execute("""
@@ -1310,6 +1413,7 @@ def get_available_routes_dto() -> dict:
         routes_list = []
         for (frm, to) in all_route_pairs:
             dates = routes_dates_map.get((frm, to), [])
+            sold_out = routes_soldout_map.get((frm, to), [])
             f_list = flights_map.get((frm, to), [])
             db_frm_iata, db_to_iata = route_iata_map.get((frm, to), ("", ""))
             frm_iata = db_frm_iata or CITY_IATA_MAP.get(frm, "")
@@ -1321,6 +1425,8 @@ def get_available_routes_dto() -> dict:
                 "toIata": to_iata,
                 "availableDaysCount": len(dates),
                 "availableDates": dates,
+                "soldOutDaysCount": len(sold_out),
+                "soldOutDates": sold_out,
                 "flights": f_list
             })
 

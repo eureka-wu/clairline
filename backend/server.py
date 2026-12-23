@@ -628,9 +628,12 @@ class AppHandler(http.server.SimpleHTTPRequestHandler):
                     daemon=True,
                 ).start()
                 now_str = auto_patrol.now_bjt().strftime("%Y-%m-%d %H:%M:%S")
-                # 核心功能：每次查验结果自动持久化落库 (公共共享)
+                # 核心功能：每次查验结果自动持久化落库，并同步校准当日日历状态（刷出退票回流自动翻绿，已兑完自动标灰）
                 try:
                     db.save_seat_query_result(frm, to, date_str, flights)
+                    if flights:
+                        total_left = sum(int(fl.get("secCardLeft") or 0) for fl in flights)
+                        db.update_calendar_date_status(frm, to, date_str, 1 if total_left > 0 else 0, 1 if total_left > 0 else 0)
                 except Exception as ex:
                     print(f"⚠️ 查验记录落库提示: {ex}")
 
@@ -712,8 +715,9 @@ class AppHandler(http.server.SimpleHTTPRequestHandler):
                         self.send_json({"ok": False, "error": f"长龙接口请求异常: {err_msg}"}, 500)
                     return
 
-            # 从公共数据库读取纯净有效放票日 (无需任何会员登录，纯粹大盘共享)
+            # 从公共数据库读取有效放票日 + 已兑完日期 (无需任何会员登录，纯粹大盘共享)
             dates = db.get_available_dates(frm, to)
+            sold_out_dates = db.get_sold_out_dates(frm, to)
 
             self.send_json({
                 "ok": True, 
@@ -721,8 +725,10 @@ class AppHandler(http.server.SimpleHTTPRequestHandler):
                 "to": to, 
                 "fromCode": from_code,
                 "toCode": to_code,
-                "availableDates": dates,  # 仅包含有票出行日，无票日已被数据库严格过滤
+                "availableDates": dates,
+                "soldOutDates": sold_out_dates,
                 "count": len(dates),
+                "soldOutCount": len(sold_out_dates),
                 "refreshed": force_refresh
             })
             return

@@ -218,7 +218,7 @@ const emit = defineEmits(['update:origin', 'open-drawer']);
 const wrapperEl = ref(null);
 const svgEl = ref(null);
 
-const hubCities = ['杭州', '银川', '长春', '宁波', '温州', '广州', '成都', '武汉', '哈尔滨', '西安', '郑州', '深圳', '北京', '重庆', '阿勒泰', '喀什', '西双版纳', '三亚'];
+const hubCities = ['杭州', '银川', '长春', '宁波', '温州', '广州', '成都天府', '成都双流', '武汉', '哈尔滨', '西安', '郑州', '深圳', '北京', '重庆', '阿勒泰', '喀什', '西双版纳', '三亚'];
 
 // 地图左上角下拉候选集：覆盖当前航网所有真实通航城市（按直飞航线数降序排列，核心枢纽优先）
 const mapCityQuery = ref('');
@@ -293,10 +293,14 @@ const CITY_LABEL_LAYOUT = {
   '珠海': { dx: -9, dy: 6, anchor: 'end' },
   // 成渝与西南
   '成都': { dx: -9, dy: 4, anchor: 'end' },
+  '成都天府': { dx: 8, dy: 11, anchor: 'start' },
+  '成都双流': { dx: -9, dy: -4, anchor: 'end' },
   '重庆': { dx: 9, dy: 4, anchor: 'start' },
   '遵义': { dx: 9, dy: 4, anchor: 'start' },
   // 京津冀
   '北京': { dx: -9, dy: -2, anchor: 'end' },
+  '北京大兴': { dx: -9, dy: 11, anchor: 'end' },
+  '上海虹桥': { dx: -9, dy: -4, anchor: 'end' },
   // 山东群
   '青岛': { dx: 9, dy: 4, anchor: 'start' },
   '烟台': { dx: 9, dy: -2, anchor: 'start' },
