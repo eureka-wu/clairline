@@ -10,6 +10,7 @@
 """
 
 import json
+import re
 import uuid
 import urllib.parse
 from datetime import datetime
@@ -314,7 +315,8 @@ def send_sms_verify_code(mobile: str, check_param: str) -> dict:
     if not check_param:
         return {"ok": False, "error": "请先完成安全验证（点选/滑块）"}
 
-    if not check_param.startswith("CN"):
+    check_param = str(check_param).strip()
+    if not re.match(r"^[A-Za-z]{2}\d{2}_", check_param):
         check_param = f"CN31_{check_param}"
 
     params = {
@@ -356,6 +358,11 @@ def send_sms_verify_code(mobile: str, check_param: str) -> dict:
         }
     else:
         msg = res.get("message") or "发送验证码失败"
+        if str(err_code) == "103900":
+            prefix = check_param.split("_", 1)[0] if "_" in check_param else "NONE"
+            print(f"[LoongAirClient] 短信验签失败(103900): checkParam前缀={prefix}, len={len(check_param)}")
+            hint = "；请关闭代理/VPN、Safari 专用代理或广告拦截插件（对 dun.163.com 与 loongair.cn 放行直连）后重试"
+            return {"ok": False, "error": f"{msg} (代码: {err_code}){hint}"}
         return {"ok": False, "error": f"{msg} (代码: {err_code})"}
 
 
