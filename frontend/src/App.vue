@@ -543,8 +543,8 @@ if (typeof window !== 'undefined') {
 
 const updateInfo = ref({
   has_update: false,
-  current_version: 'v2.2.4',
-  latest_version: 'v2.2.4',
+  current_version: 'v2.2.5',
+  latest_version: 'v2.2.5',
   release_name: '',
   release_notes: '',
   quark_url: 'https://pan.quark.cn/s/bb609cfbd1a8',
@@ -571,9 +571,9 @@ async function runCheckUpdate(manual = false) {
     } else if (manual) {
       updateInfo.value = {
         has_update: false,
-        current_version: 'v2.2.4',
-        latest_version: 'v2.2.4',
-        release_name: '长龙畅飞助手 · 抢票专版 v2.2.4',
+        current_version: 'v2.2.5',
+        latest_version: 'v2.2.5',
+        release_name: '长龙畅飞助手 · 抢票专版 v2.2.5',
         release_notes: '当前已是最新发布版本，暂无新版本发布。',
         quark_url: 'https://pan.quark.cn/s/bb609cfbd1a8',
         page_url: 'https://github.com/eureka-wu/clairline/releases'
@@ -584,9 +584,9 @@ async function runCheckUpdate(manual = false) {
     if (manual) {
       updateInfo.value = {
         has_update: false,
-        current_version: 'v2.2.4',
-        latest_version: 'v2.2.4',
-        release_name: '长龙畅飞助手 · 抢票专版 v2.2.4',
+        current_version: 'v2.2.5',
+        latest_version: 'v2.2.5',
+        release_name: '长龙畅飞助手 · 抢票专版 v2.2.5',
         release_notes: '当前已是最新发布版本。',
         quark_url: 'https://pan.quark.cn/s/bb609cfbd1a8',
         page_url: 'https://github.com/eureka-wu/clairline/releases'
